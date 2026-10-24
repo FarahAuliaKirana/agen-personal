@@ -1,0 +1,14 @@
+[project]
+name = "agen-personal"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Farah Aulia Kirana", email = "farahkirana08@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "aiogram>=3.31.0",
+    "python-dotenv>=1.2.4",
+]
+
