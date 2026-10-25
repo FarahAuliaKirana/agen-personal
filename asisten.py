@@ -116,14 +116,41 @@ def format_daftar_tugas(rows: list) -> str:
     return "\n\n".join(bagian)
 
 
+def jadwal_reminder(deadline: datetime | None) -> list[datetime]:
+    if deadline is None:
+        return []
+    calon = [deadline - timedelta(days=1), deadline - timedelta(hours=1)]
+    return [w for w in calon if w > datetime.now(WIB)]
+
+
+def format_reminder(r) -> str:
+    pembuka = {
+        1: "⏰ Pengingat",
+        2: "🔔 Masih nunggu kamu",
+        3: "🔔 Terakhir aku ingetin ya, abis ini aku diem dulu",
+    }
+    baris = [pembuka.get(r["jumlah_kirim"], "⏰ Pengingat"), "", f"📝 {r['judul']}", f"⏳ {format_waktu(r['deadline'])}"]
+    if r["langkah_pertama"]:
+        baris.append(f"👣 Mulai dari: {r['langkah_pertama']}")
+    return "\n".join(baris)
+
+
 def ringkas_aksi(call: dict) -> str:
     args = call["args"]
     if call["name"] == "tambah_tugas":
-        return (
+        teks = (
             f"📝 Tambah: {args.get('judul')}\n"
             f"⏰ {format_deadline_iso(args.get('deadline'))}\n"
             f"👣 {args.get('langkah_pertama') or '-'}"
         )
+        try:
+            pengingat = jadwal_reminder(baca_waktu(args.get("deadline")))
+        except ValueError:
+            pengingat = []
+        if pengingat:
+            jam = ", ".join(f"{HARI[w.astimezone(WIB).weekday()]} {w.astimezone(WIB):%H:%M}" for w in pengingat)
+            teks += f"\n🔔 Diingetin: {jam}"
+        return teks
     if call["name"] == "selesaikan_tugas":
         return f"🎉 Tandai selesai: {args.get('judul') or '#' + str(args.get('tugas_id'))}"
     return f"{call['name']}: {args}"
@@ -141,6 +168,8 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
         """
         waktu = baca_waktu(deadline)
         tugas_id = await db.simpan_tugas(pool, judul=judul, deadline=waktu, langkah_pertama=langkah_pertama)
+        for w in jadwal_reminder(waktu):
+            await db.tambah_reminder(pool, tugas_id, w)
         return f"Tugas #{tugas_id} tersimpan. Deadline: {format_waktu(waktu)}."
 
     @tool

@@ -48,6 +48,8 @@ dp.callback_query.filter(F.from_user.id == OWNER_ID)  # tombol juga cuma buat ka
 X_LINK = re.compile(r"https?://(?:www\.)?(?:x|twitter)\.com/(\w+)/status/(\d+)")
 TANDA_DILARANG = re.compile(r"\s*[—;]\s*|\s+–\s+")
 PER_HAL = 5
+JEDA_ULANG_MENIT = 1  # jarak tanya ulang dan lama tunda
+MAKS_KIRIM = 3
 
 INSTRUKSI = """Kamu membantu mahasiswa memahami post media sosial tentang teknologi dan AI.
 Jelaskan dalam bahasa Indonesia santai dengan kalimat pendek.
@@ -118,6 +120,11 @@ class KonfirmasiCB(CallbackData, prefix="konf"):
 
 
 class SelesaiCB(CallbackData, prefix="sls"):
+    id: int
+
+
+class ReminderCB(CallbackData, prefix="rem"):
+    aksi: str
     id: int
 
 
@@ -505,6 +512,42 @@ async def ngobrol(message: Message, agen, pool: asyncpg.Pool):
     await kirim_hasil(message, hasil, pool)
 
 
+async def worker_reminder(bot: Bot, pool: asyncpg.Pool) -> None:
+    while True:
+        try:
+            jatuh_tempo = await db.ambil_reminder_jatuh_tempo(
+                pool, jeda_menit=JEDA_ULANG_MENIT, maks_kirim=MAKS_KIRIM
+            )
+            for r in jatuh_tempo:
+                builder = InlineKeyboardBuilder()
+                builder.button(text="▶ Mulai", callback_data=ReminderCB(aksi="mulai", id=r["id"]))
+                builder.button(text=f"⏰ Tunda {JEDA_ULANG_MENIT}m", callback_data=ReminderCB(aksi="tunda", id=r["id"]))
+                builder.button(text="✔ Udah selesai", callback_data=ReminderCB(aksi="selesai", id=r["id"]))
+                builder.adjust(2)
+                await bot.send_message(OWNER_ID, asisten.format_reminder(r), reply_markup=builder.as_markup())
+        except Exception:
+            logging.exception("Worker reminder error")
+        await asyncio.sleep(60)
+
+
+@dp.callback_query(ReminderCB.filter())
+async def respon_reminder(callback: CallbackQuery, callback_data: ReminderCB, pool: asyncpg.Pool):
+    rid = callback_data.id
+    if callback_data.aksi == "mulai":
+        await db.ubah_reminder(pool, rid, "dimulai")
+        catatan = "▶ Dimulai. Cukup kerjain langkah pertamanya dulu 💪"
+    elif callback_data.aksi == "tunda":
+        await db.tunda_reminder(pool, rid, JEDA_ULANG_MENIT)
+        catatan = f"⏰ Oke, aku ingetin lagi {JEDA_ULANG_MENIT} menit lagi."
+    else:
+        tugas_id = await db.ubah_reminder(pool, rid, "selesai")
+        if tugas_id:
+            await db.selesaikan_tugas(pool, tugas_id)
+        catatan = "🎉 Mantap, ditandai selesai!"
+    await callback.message.edit_text(f"{callback.message.text}\n\n{catatan}")
+    await callback.answer()
+
+
 async def main():
     logging.basicConfig(level=logging.INFO)
     pool = await db.buat_pool(DATABASE_URL)
@@ -527,9 +570,11 @@ async def main():
         BotCommand(command="tugas", description="Lihat daftar tugas"),
         BotCommand(command="riwayat", description="Lihat riwayat penjelasan"),
     ])
+    worker = asyncio.create_task(worker_reminder(bot, pool))
     try:
         await dp.start_polling(bot)
     finally:
+        worker.cancel()
         await pool_memori.close()
         await pool.close()
 
