@@ -125,7 +125,7 @@ async def tambah_reminder(pool: asyncpg.Pool, tugas_id: int, waktu_kirim) -> Non
 
 
 async def ambil_reminder_jatuh_tempo(
-    pool: asyncpg.Pool, *, jeda_menit: int, maks_kirim: int
+    pool: asyncpg.Pool, *, jeda_menit: int, maks_kirim: int, tenang: bool
 ) -> list[asyncpg.Record]:
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -143,21 +143,23 @@ async def ambil_reminder_jatuh_tempo(
                 """,
                 maks_kirim, jeda_menit,
             )
-            # klaim yang jatuh tempo, lalu kembalikan untuk dikirim
+            # klaim yang jatuh tempo; saat jam tenang hanya yang deadline-nya < 24 jam
             return await conn.fetch(
                 """
                 update reminders r
                 set status = 'terkirim', jumlah_kirim = r.jumlah_kirim + 1, terakhir_dikirim = now()
                 from tasks t
                 where r.tugas_id = t.id and t.status = 'aktif'
+                  and (not $3::bool or t.deadline < now() + interval '24 hours')
                   and (
                     (r.status = 'terjadwal' and r.waktu_kirim <= now())
                     or (r.status = 'terkirim' and r.jumlah_kirim < $1
                         and r.terakhir_dikirim <= now() - make_interval(mins => $2::int))
                   )
-                returning r.id, r.jumlah_kirim, t.id as tugas_id, t.judul, t.deadline, t.langkah_pertama
+                returning r.id, r.jumlah_kirim, t.id as tugas_id, t.judul, t.deadline,
+                          t.langkah_pertama, t.catatan
                 """,
-                maks_kirim, jeda_menit,
+                maks_kirim, jeda_menit, tenang,
             )
 
 
@@ -176,3 +178,33 @@ async def tunda_reminder(pool: asyncpg.Pool, reminder_id: int, menit: int) -> No
         """,
         reminder_id, menit,
     )
+
+
+
+
+async def mulai_reminder(pool: asyncpg.Pool, reminder_id: int) -> None:
+    await pool.execute(
+        """
+        update reminders set status = 'dimulai', dimulai_pada = now(), checkin_terkirim = false
+        where id = $1
+        """,
+        reminder_id,
+    )
+
+
+async def ambil_checkin_jatuh_tempo(pool: asyncpg.Pool, *, menit: int) -> list[asyncpg.Record]:
+    return await pool.fetch(
+        """
+        update reminders r set checkin_terkirim = true
+        from tasks t
+        where r.tugas_id = t.id and t.status = 'aktif'
+          and r.status = 'dimulai' and not r.checkin_terkirim
+          and r.dimulai_pada <= now() - make_interval(mins => $1::int)
+        returning r.id, t.judul
+        """,
+        menit,
+    )
+
+
+async def simpan_catatan(pool: asyncpg.Pool, tugas_id: int, catatan: str) -> None:
+    await pool.execute("update tasks set catatan = $2 where id = $1", tugas_id, catatan)

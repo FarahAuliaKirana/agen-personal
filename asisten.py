@@ -19,6 +19,9 @@ WIB = timezone(timedelta(hours=7), "WIB")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 TOOL_TULIS = {"tambah_tugas", "selesaikan_tugas"}  # tool yang mengubah data, wajib konfirmasi
 BATAS_RIWAYAT = 30  # jumlah pesan terakhir yang dikirim ke LLM
+JAM_TENANG_MULAI = 23
+JAM_TENANG_SELESAI = 5
+JAM_GESER = 22  # reminder yang jatuh di jam tenang dipindah ke jam ini
 
 SISTEM = """Kamu asisten pribadi seorang mahasiswa di Telegram. Pakai bahasa Indonesia santai dan singkat.
 Waktu sekarang: {sekarang} WIB.
@@ -116,11 +119,30 @@ def format_daftar_tugas(rows: list) -> str:
     return "\n\n".join(bagian)
 
 
+def di_jam_tenang(waktu: datetime) -> bool:
+    jam = waktu.astimezone(WIB).hour
+    return jam >= JAM_TENANG_MULAI or jam < JAM_TENANG_SELESAI
+
+
+def geser_dari_jam_tenang(waktu: datetime) -> datetime:
+    lokal = waktu.astimezone(WIB)
+    if not di_jam_tenang(lokal):
+        return waktu
+    pindah = lokal.replace(hour=JAM_GESER, minute=0, second=0, microsecond=0)
+    return pindah if lokal.hour >= JAM_TENANG_MULAI else pindah - timedelta(days=1)
+
+
 def jadwal_reminder(deadline: datetime | None) -> list[datetime]:
     if deadline is None:
         return []
-    calon = [deadline - timedelta(days=1), deadline - timedelta(hours=1)]
-    return [w for w in calon if w > datetime.now(WIB)]
+    sekarang = datetime.now(WIB)
+    # H-1 digeser keluar jam tenang; 1 jam sebelum tetap (deadline < 24 jam boleh ganggu)
+    calon = [geser_dari_jam_tenang(deadline - timedelta(days=1)), deadline - timedelta(hours=1)]
+    hasil = [w for w in calon if w > sekarang]
+    # deadline mepet: semua jadwal normal sudah lewat, pakai 15 menit sebelum
+    if not hasil and deadline - timedelta(minutes=15) > sekarang:
+        hasil = [deadline - timedelta(minutes=15)]
+    return hasil
 
 
 def format_reminder(r) -> str:
@@ -130,6 +152,8 @@ def format_reminder(r) -> str:
         3: "🔔 Terakhir aku ingetin ya, abis ini aku diem dulu",
     }
     baris = [pembuka.get(r["jumlah_kirim"], "⏰ Pengingat"), "", f"📝 {r['judul']}", f"⏳ {format_waktu(r['deadline'])}"]
+    if r["catatan"]:
+        baris.append(f"📍 Terakhir: {r['catatan']}")
     if r["langkah_pertama"]:
         baris.append(f"👣 Mulai dari: {r['langkah_pertama']}")
     return "\n".join(baris)

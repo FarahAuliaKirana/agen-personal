@@ -5,6 +5,7 @@ import math
 import os
 import re
 import time
+from datetime import datetime
 from typing import Literal
 
 import asyncpg
@@ -20,6 +21,8 @@ from aiogram.types import (
     Message,
 )
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from dotenv import load_dotenv
 from google import genai
 from pydantic import BaseModel, Field, field_validator
@@ -48,8 +51,9 @@ dp.callback_query.filter(F.from_user.id == OWNER_ID)  # tombol juga cuma buat ka
 X_LINK = re.compile(r"https?://(?:www\.)?(?:x|twitter)\.com/(\w+)/status/(\d+)")
 TANDA_DILARANG = re.compile(r"\s*[—;]\s*|\s+–\s+")
 PER_HAL = 5
-JEDA_ULANG_MENIT = 1  # jarak tanya ulang dan lama tunda
+JEDA_ULANG_MENIT = 15  # jarak tanya ulang dan lama tunda
 MAKS_KIRIM = 3
+MENIT_FOKUS = 25  # check-in setelah tombol Mulai
 
 INSTRUKSI = """Kamu membantu mahasiswa memahami post media sosial tentang teknologi dan AI.
 Jelaskan dalam bahasa Indonesia santai dengan kalimat pendek.
@@ -126,6 +130,15 @@ class SelesaiCB(CallbackData, prefix="sls"):
 class ReminderCB(CallbackData, prefix="rem"):
     aksi: str
     id: int
+
+
+class CheckinCB(CallbackData, prefix="chk"):
+    aksi: str
+    id: int
+
+
+class Catatan(StatesGroup):
+    menunggu = State()
 
 
 def rapikan(teks: str) -> str:
@@ -283,6 +296,15 @@ async def start(message: Message):
     await message.answer("Halo! Bot kamu udah hidup 👋")
 
 
+@dp.message(Catatan.menunggu, F.text)
+async def simpan_catatan(message: Message, state: FSMContext, pool: asyncpg.Pool):
+    data = await state.get_data()
+    if data.get("tugas_id"):
+        await db.simpan_catatan(pool, data["tugas_id"], message.text)
+    await state.clear()
+    await message.answer("📍 Dicatat. Nanti pas diingetin lagi, catatan ini aku tunjukin biar gampang lanjut.")
+
+
 @dp.message(Command("riwayat"))
 async def riwayat(message: Message, pool: asyncpg.Pool):
     teks, keyboard = await menu_kategori(pool)
@@ -418,13 +440,16 @@ def tool_dipanggil(hasil: dict, nama: str) -> bool:
     return False
 
 
+async def kirim_konfirmasi(message: Message, ringkasan: str) -> None:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="✅ Ya", callback_data=KonfirmasiCB(pilihan="ya"))
+    builder.button(text="❌ Batal", callback_data=KonfirmasiCB(pilihan="batal"))
+    await message.answer(f"Konfirmasi dulu ya:\n\n{ringkasan}", reply_markup=builder.as_markup())
+
+
 async def kirim_hasil(message: Message, hasil: dict, pool: asyncpg.Pool) -> None:
     if "__interrupt__" in hasil:
-        builder = InlineKeyboardBuilder()
-        builder.button(text="✅ Ya", callback_data=KonfirmasiCB(pilihan="ya"))
-        builder.button(text="❌ Batal", callback_data=KonfirmasiCB(pilihan="batal"))
-        ringkasan = hasil["__interrupt__"][0].value
-        await message.answer(f"Konfirmasi dulu ya:\n\n{ringkasan}", reply_markup=builder.as_markup())
+        await kirim_konfirmasi(message, hasil["__interrupt__"][0].value)
         return
 
     terakhir = hasil["messages"][-1]
@@ -497,7 +522,19 @@ async def ngobrol(message: Message, agen, pool: asyncpg.Pool):
     config = config_untuk(message.chat.id)
     keadaan = await agen.aget_state(config)
     if keadaan.next:
-        await message.answer("Masih ada konfirmasi yang nunggu. Tekan ✅ Ya atau ❌ Batal dulu ya.")
+        if keadaan.interrupts:
+            await message.answer("Ada yang masih nunggu konfirmasi, ini aku kirim ulang ya 👇")
+            await kirim_konfirmasi(message, keadaan.interrupts[0].value)
+            return
+        # proses sebelumnya terputus (misalnya bot restart), lanjutkan dulu dari checkpoint
+        await message.answer("Tadi ada proses yang kepotong, aku lanjutin dulu ya. Habis ini kirim ulang pesanmu.")
+        try:
+            hasil = await agen.ainvoke(None, config)
+        except Exception:
+            logging.exception("Gagal melanjutkan proses yang terputus")
+            await message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
+            return
+        await kirim_hasil(message, hasil, pool)
         return
 
     await message.bot.send_chat_action(message.chat.id, "typing")
@@ -515,8 +552,9 @@ async def ngobrol(message: Message, agen, pool: asyncpg.Pool):
 async def worker_reminder(bot: Bot, pool: asyncpg.Pool) -> None:
     while True:
         try:
+            tenang = asisten.di_jam_tenang(datetime.now(asisten.WIB))
             jatuh_tempo = await db.ambil_reminder_jatuh_tempo(
-                pool, jeda_menit=JEDA_ULANG_MENIT, maks_kirim=MAKS_KIRIM
+                pool, jeda_menit=JEDA_ULANG_MENIT, maks_kirim=MAKS_KIRIM, tenang=tenang
             )
             for r in jatuh_tempo:
                 builder = InlineKeyboardBuilder()
@@ -525,6 +563,18 @@ async def worker_reminder(bot: Bot, pool: asyncpg.Pool) -> None:
                 builder.button(text="✔ Udah selesai", callback_data=ReminderCB(aksi="selesai", id=r["id"]))
                 builder.adjust(2)
                 await bot.send_message(OWNER_ID, asisten.format_reminder(r), reply_markup=builder.as_markup())
+
+            for c in await db.ambil_checkin_jatuh_tempo(pool, menit=MENIT_FOKUS):
+                builder = InlineKeyboardBuilder()
+                builder.button(text="✔ Selesai", callback_data=CheckinCB(aksi="selesai", id=c["id"]))
+                builder.button(text=f"🔁 Lanjut {MENIT_FOKUS}m", callback_data=CheckinCB(aksi="lanjut", id=c["id"]))
+                builder.button(text="☕ Berhenti dulu", callback_data=CheckinCB(aksi="berhenti", id=c["id"]))
+                builder.adjust(2)
+                await bot.send_message(
+                    OWNER_ID,
+                    f"⏱ Udah {MENIT_FOKUS} menit ngerjain {c['judul']}. Gimana?",
+                    reply_markup=builder.as_markup(),
+                )
         except Exception:
             logging.exception("Worker reminder error")
         await asyncio.sleep(60)
@@ -534,8 +584,8 @@ async def worker_reminder(bot: Bot, pool: asyncpg.Pool) -> None:
 async def respon_reminder(callback: CallbackQuery, callback_data: ReminderCB, pool: asyncpg.Pool):
     rid = callback_data.id
     if callback_data.aksi == "mulai":
-        await db.ubah_reminder(pool, rid, "dimulai")
-        catatan = "▶ Dimulai. Cukup kerjain langkah pertamanya dulu 💪"
+        await db.mulai_reminder(pool, rid)
+        catatan = f"▶ Dimulai. Aku cek lagi {MENIT_FOKUS} menit lagi 💪"
     elif callback_data.aksi == "tunda":
         await db.tunda_reminder(pool, rid, JEDA_ULANG_MENIT)
         catatan = f"⏰ Oke, aku ingetin lagi {JEDA_ULANG_MENIT} menit lagi."
@@ -545,6 +595,40 @@ async def respon_reminder(callback: CallbackQuery, callback_data: ReminderCB, po
             await db.selesaikan_tugas(pool, tugas_id)
         catatan = "🎉 Mantap, ditandai selesai!"
     await callback.message.edit_text(f"{callback.message.text}\n\n{catatan}")
+    await callback.answer()
+
+
+@dp.callback_query(CheckinCB.filter())
+async def respon_checkin(
+    callback: CallbackQuery, callback_data: CheckinCB, pool: asyncpg.Pool, state: FSMContext
+):
+    rid = callback_data.id
+    if callback_data.aksi == "lanjut":
+        await db.mulai_reminder(pool, rid)
+        await callback.message.edit_text(f"{callback.message.text}\n\n🔁 Gas {MENIT_FOKUS} menit lagi!")
+    elif callback_data.aksi == "selesai":
+        tugas_id = await db.ubah_reminder(pool, rid, "selesai")
+        if tugas_id:
+            await db.selesaikan_tugas(pool, tugas_id)
+        await callback.message.edit_text(f"{callback.message.text}\n\n🎉 Mantap, ditandai selesai!")
+    else:
+        tugas_id = await db.ubah_reminder(pool, rid, "selesai")
+        await state.set_state(Catatan.menunggu)
+        await state.update_data(tugas_id=tugas_id)
+        await callback.message.edit_text(f"{callback.message.text}\n\n☕ Oke, istirahat dulu.")
+        builder = InlineKeyboardBuilder()
+        builder.button(text="Lewati", callback_data="lewati_catatan")
+        await callback.message.answer(
+            "Tulis satu kalimat: sampai mana, dan langkah berikutnya apa?",
+            reply_markup=builder.as_markup(),
+        )
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "lewati_catatan")
+async def lewati_catatan(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.edit_text("Oke, nggak usah dicatat. Istirahat yang enak ya ☕")
     await callback.answer()
 
 
