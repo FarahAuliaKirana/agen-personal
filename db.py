@@ -47,12 +47,34 @@ async def hitung_per_kategori(pool: asyncpg.Pool) -> list[asyncpg.Record]:
     )
 
 
-async def daftar_per_kategori(
-    pool: asyncpg.Pool, kategori: str, *, offset: int, limit: int
+async def hitung_topik(pool: asyncpg.Pool, kategori: str, batas: int = 12) -> list[asyncpg.Record]:
+    return await pool.fetch(
+        """
+        select t as topik, count(*) as jumlah
+        from inbox, unnest(topik) as t
+        where kategori = $1
+        group by t
+        order by jumlah desc, t
+        limit $2
+        """,
+        kategori, batas,
+    )
+
+
+async def daftar_inbox(
+    pool: asyncpg.Pool, kategori: str, topik: str | None, *, offset: int, limit: int
 ) -> tuple[list[asyncpg.Record], int]:
     rows = await pool.fetch(
-        "select id, judul from inbox where kategori = $1 order by dibuat_pada desc limit $2 offset $3",
-        kategori, limit, offset,
+        """
+        select id, judul from inbox
+        where kategori = $1 and ($2::text is null or $2::text = any(topik))
+        order by dibuat_pada desc
+        limit $3 offset $4
+        """,
+        kategori, topik, limit, offset,
     )
-    total = await pool.fetchval("select count(*) from inbox where kategori = $1", kategori)
+    total = await pool.fetchval(
+        "select count(*) from inbox where kategori = $1 and ($2::text is null or $2::text = any(topik))",
+        kategori, topik,
+    )
     return rows, total

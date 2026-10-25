@@ -22,7 +22,7 @@ from aiogram.types import (
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from dotenv import load_dotenv
 from google import genai
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 import db
 
@@ -79,14 +79,30 @@ class Penjelasan(BaseModel):
     keyakinan: Literal["tinggi", "sedang", "rendah"]
     alasan_keyakinan: str = Field(description="Alasan singkat tingkat keyakinan")
 
+    @field_validator("topik")
+    @classmethod
+    def rapikan_topik(cls, nilai: list[str]) -> list[str]:
+        hasil = []
+        for t in nilai:
+            t = t.strip().lower().replace(" ", "-").replace(":", "")[:30]
+            if t and t not in hasil:
+                hasil.append(t)
+        return hasil
+
 
 class KategoriCB(CallbackData, prefix="kat"):
     kategori: str
+
+
+class DaftarCB(CallbackData, prefix="daftar"):
+    kategori: str
+    topik: str  # "" artinya semua topik
     hal: int
 
 
 class BukaCB(CallbackData, prefix="buka"):
     id: int
+    topik: str
     hal: int
 
 
@@ -190,13 +206,54 @@ async def menu_kategori(pool: asyncpg.Pool) -> tuple[str, InlineKeyboardMarkup |
     builder = InlineKeyboardBuilder()
     for r in rows:
         label = LABEL_KATEGORI.get(r["kategori"], r["kategori"])
-        builder.button(
-            text=f"{label} ({r['jumlah']})",
-            callback_data=KategoriCB(kategori=r["kategori"], hal=0),
-        )
+        builder.button(text=f"{label} ({r['jumlah']})", callback_data=KategoriCB(kategori=r["kategori"]))
     builder.adjust(2)
     total = sum(r["jumlah"] for r in rows)
     return f"📚 Riwayat kamu ({total} post)\nPilih kategori:", builder.as_markup()
+
+
+async def tampilkan_daftar(
+    callback: CallbackQuery, pool: asyncpg.Pool, kategori: str, topik: str, hal: int
+) -> None:
+    rows, total = await db.daftar_inbox(
+        pool, kategori, topik or None, offset=hal * PER_HAL, limit=PER_HAL
+    )
+    jumlah_hal = max(1, math.ceil(total / PER_HAL))
+
+    builder = InlineKeyboardBuilder()
+    for r in rows:
+        builder.row(InlineKeyboardButton(
+            text=f"• {r['judul']}",
+            callback_data=BukaCB(id=r["id"], topik=topik, hal=hal).pack(),
+        ))
+    navigasi = []
+    if hal > 0:
+        navigasi.append(InlineKeyboardButton(
+            text="◀ Sebelumnya",
+            callback_data=DaftarCB(kategori=kategori, topik=topik, hal=hal - 1).pack(),
+        ))
+    if hal + 1 < jumlah_hal:
+        navigasi.append(InlineKeyboardButton(
+            text="Berikutnya ▶",
+            callback_data=DaftarCB(kategori=kategori, topik=topik, hal=hal + 1).pack(),
+        ))
+    if navigasi:
+        builder.row(*navigasi)
+
+    bawah = []
+    if topik or total > PER_HAL:
+        bawah.append(InlineKeyboardButton(
+            text="◀ Topik", callback_data=KategoriCB(kategori=kategori).pack()
+        ))
+    bawah.append(InlineKeyboardButton(text="🏠 Semua kategori", callback_data="menu"))
+    builder.row(*bawah)
+
+    judul = LABEL_KATEGORI.get(kategori, kategori) + (f" · #{topik}" if topik else "")
+    await callback.message.edit_text(
+        f"{judul} ({total} post)\nHalaman {hal + 1}/{jumlah_hal}",
+        reply_markup=builder.as_markup(),
+    )
+    await callback.answer()
 
 
 @dp.message(CommandStart())
@@ -219,35 +276,34 @@ async def kembali_ke_menu(callback: CallbackQuery, pool: asyncpg.Pool):
 
 @dp.callback_query(KategoriCB.filter())
 async def buka_kategori(callback: CallbackQuery, callback_data: KategoriCB, pool: asyncpg.Pool):
-    kategori, hal = callback_data.kategori, callback_data.hal
-    rows, total = await db.daftar_per_kategori(pool, kategori, offset=hal * PER_HAL, limit=PER_HAL)
-    jumlah_hal = max(1, math.ceil(total / PER_HAL))
+    kategori = callback_data.kategori
+    _, total = await db.daftar_inbox(pool, kategori, None, offset=0, limit=0)
+    topik_rows = await db.hitung_topik(pool, kategori)
+    # buang topik yang ada di semua post (sama aja kayak "Semua") dan yang cuma 1 post
+    topik_rows = [r for r in topik_rows if 2 <= r["jumlah"] < total]
+
+    if total <= PER_HAL or not topik_rows:  # masih sedikit, langsung tampilkan daftar
+        await tampilkan_daftar(callback, pool, kategori, "", 0)
+        return
 
     builder = InlineKeyboardBuilder()
-    for r in rows:
-        builder.row(InlineKeyboardButton(
-            text=f"• {r['judul']}",
-            callback_data=BukaCB(id=r["id"], hal=hal).pack(),
-        ))
-    navigasi = []
-    if hal > 0:
-        navigasi.append(InlineKeyboardButton(
-            text="◀ Sebelumnya", callback_data=KategoriCB(kategori=kategori, hal=hal - 1).pack()
-        ))
-    if hal + 1 < jumlah_hal:
-        navigasi.append(InlineKeyboardButton(
-            text="Berikutnya ▶", callback_data=KategoriCB(kategori=kategori, hal=hal + 1).pack()
-        ))
-    if navigasi:
-        builder.row(*navigasi)
+    builder.button(text=f"📋 Semua ({total})", callback_data=DaftarCB(kategori=kategori, topik="", hal=0))
+    for r in topik_rows:
+        builder.button(
+            text=f"#{r['topik']} ({r['jumlah']})",
+            callback_data=DaftarCB(kategori=kategori, topik=r["topik"], hal=0),
+        )
+    builder.adjust(2)
     builder.row(InlineKeyboardButton(text="🏠 Semua kategori", callback_data="menu"))
 
     label = LABEL_KATEGORI.get(kategori, kategori)
-    await callback.message.edit_text(
-        f"{label} ({total} post)\nHalaman {hal + 1}/{jumlah_hal}",
-        reply_markup=builder.as_markup(),
-    )
+    await callback.message.edit_text(f"{label} ({total} post)\nPilih topik:", reply_markup=builder.as_markup())
     await callback.answer()
+
+
+@dp.callback_query(DaftarCB.filter())
+async def buka_daftar(callback: CallbackQuery, callback_data: DaftarCB, pool: asyncpg.Pool):
+    await tampilkan_daftar(callback, pool, callback_data.kategori, callback_data.topik, callback_data.hal)
 
 
 @dp.callback_query(BukaCB.filter())
@@ -261,7 +317,9 @@ async def buka_penjelasan(callback: CallbackQuery, callback_data: BukaCB, pool: 
     builder.row(InlineKeyboardButton(text="🔗 Buka post asli", url=data["url"]))
     builder.row(InlineKeyboardButton(
         text="◀ Kembali",
-        callback_data=KategoriCB(kategori=data["kategori"], hal=callback_data.hal).pack(),
+        callback_data=DaftarCB(
+            kategori=data["kategori"], topik=callback_data.topik, hal=callback_data.hal
+        ).pack(),
     ))
     p = Penjelasan.model_validate(data)
     await callback.message.edit_text(format_penjelasan(p), reply_markup=builder.as_markup())
