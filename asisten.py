@@ -28,7 +28,8 @@ Ubah waktu relatif ("besok jam 10", "kamis") jadi waktu lengkap format ISO denga
 Selalu isi langkah_pertama dengan satu aksi kecil yang bisa dikerjakan dalam 2 menit.
 Kalau user bilang sudah selesai mengerjakan sesuatu, panggil lihat_tugas dulu untuk mencari nomornya, lalu panggil selesaikan_tugas.
 User akan diminta konfirmasi lewat tombol sebelum data diubah, jadi jangan tanya konfirmasi sendiri.
-Kalau user tanya tugasnya apa saja, panggil lihat_tugas.
+Kalau user minta lihat daftar tugas atau jadwalnya, panggil tampilkan_daftar_tugas, lalu jawab satu kalimat pendek saja karena daftarnya tampil otomatis.
+Kalau user tanya hal spesifik soal satu tugas, panggil lihat_tugas lagi (jangan pakai hasil lama) dan salin teks waktunya persis.
 Kalau bukan soal tugas, jawab singkat saja.
 Jangan pakai titik koma dan jangan pakai em dash."""
 
@@ -37,19 +38,82 @@ class State(TypedDict):
     messages: Annotated[list[AnyMessage], operator.add]
 
 
+HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
+
+
+def baca_waktu(teks: str | None) -> datetime | None:
+    if not teks:
+        return None
+    waktu = datetime.fromisoformat(teks)
+    return waktu if waktu.tzinfo else waktu.replace(tzinfo=WIB)
+
+
+def hitung_mundur(waktu: datetime) -> str:
+    detik = int((waktu - datetime.now(WIB)).total_seconds())
+    lewat = detik < 0
+    hari, sisa = divmod(abs(detik), 86400)
+    jam, sisa = divmod(sisa, 3600)
+    menit = sisa // 60
+    bagian = []
+    if hari:
+        bagian.append(f"{hari} hari")
+    if jam:
+        bagian.append(f"{jam} jam")
+    if menit:
+        bagian.append(f"{menit} menit")
+    teks = " ".join(bagian) or "kurang dari 1 menit"
+    return f"lewat {teks}" if lewat else f"{teks} lagi"
+
+
 def format_waktu(waktu: datetime | None) -> str:
     if waktu is None:
         return "tanpa deadline"
-    return waktu.astimezone(WIB).strftime("%d/%m %H:%M")
+    lokal = waktu.astimezone(WIB)
+    return f"{hitung_mundur(lokal)} ({HARI[lokal.weekday()]} {lokal:%d/%m %H:%M})"
 
 
 def format_deadline_iso(teks: str | None) -> str:
-    if not teks:
-        return "tanpa deadline"
     try:
-        return format_waktu(datetime.fromisoformat(teks))
+        return format_waktu(baca_waktu(teks))
     except ValueError:
-        return teks
+        return teks or "tanpa deadline"
+
+
+def format_daftar_tugas(rows: list) -> str:
+    if not rows:
+        return "🎉 Nggak ada tugas aktif. Santai dulu."
+
+    sekarang = datetime.now(WIB)
+    grup: dict[str, list[str]] = {}
+    tanpa_deadline, terlewat = [], []
+    for r in rows:
+        if r["deadline"] is None:
+            tanpa_deadline.append(f"• {r['judul']}")
+            continue
+        lokal = r["deadline"].astimezone(WIB)
+        if lokal < sekarang:
+            terlewat.append(f"• {r['judul']}")
+            continue
+        selisih_hari = (lokal.date() - sekarang.date()).days
+        if selisih_hari == 0:
+            kepala = "⚡ Hari ini"
+        elif selisih_hari == 1:
+            kepala = f"📅 Besok, {HARI[lokal.weekday()]} {lokal:%d/%m}"
+        else:
+            kepala = f"🗓 {HARI[lokal.weekday()]} {lokal:%d/%m}"
+        grup.setdefault(kepala, []).append(f"• {lokal:%H:%M}  {r['judul']}")
+
+    bagian = []
+    fokus = next((r for r in rows if r["deadline"] and r["deadline"] > sekarang), None)
+    if fokus:
+        bagian.append(f"🎯 Fokus: {fokus['judul']}\n⏳ {hitung_mundur(fokus['deadline'])}")
+    for kepala, baris in grup.items():
+        bagian.append(kepala + "\n" + "\n".join(baris))
+    if tanpa_deadline:
+        bagian.append("📌 Kapan aja\n" + "\n".join(tanpa_deadline))
+    if terlewat:
+        bagian.append("🕰 Udah lewat (tandai selesai kalau udah)\n" + "\n".join(terlewat))
+    return "\n\n".join(bagian)
 
 
 def ringkas_aksi(call: dict) -> str:
@@ -75,17 +139,23 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
             deadline: Waktu deadline format ISO 8601 dengan zona, misalnya "2026-10-27T10:00:00+07:00". Kosongkan kalau tidak disebut.
             langkah_pertama: Satu langkah kecil 2 menit untuk mulai mengerjakan.
         """
-        waktu = datetime.fromisoformat(deadline) if deadline else None
+        waktu = baca_waktu(deadline)
         tugas_id = await db.simpan_tugas(pool, judul=judul, deadline=waktu, langkah_pertama=langkah_pertama)
         return f"Tugas #{tugas_id} tersimpan. Deadline: {format_waktu(waktu)}."
 
     @tool
     async def lihat_tugas() -> str:
-        """Lihat semua tugas user yang masih aktif, urut dari deadline terdekat."""
+        """Ambil data tugas aktif beserta nomornya. Pakai untuk menjawab pertanyaan spesifik
+        atau mencari nomor tugas sebelum selesaikan_tugas. Jangan pakai untuk menampilkan daftar lengkap."""
         rows = await db.daftar_tugas_aktif(pool)
         if not rows:
             return "Tidak ada tugas aktif."
         return "\n".join(f"#{r['id']} {r['judul']} ({format_waktu(r['deadline'])})" for r in rows)
+
+    @tool
+    async def tampilkan_daftar_tugas() -> str:
+        """Tampilkan daftar lengkap tugas aktif ke user dalam format rapi."""
+        return "Daftar sudah ditampilkan ke user. Jangan tulis ulang daftarnya."
 
     @tool
     async def selesaikan_tugas(tugas_id: int, judul: str = "") -> str:
@@ -100,7 +170,7 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
             return f"Tugas #{tugas_id} tidak ditemukan atau sudah tidak aktif."
         return f"Tugas #{tugas_id} '{selesai}' ditandai selesai."
 
-    tools = [tambah_tugas, lihat_tugas, selesaikan_tugas]
+    tools = [tambah_tugas, lihat_tugas, tampilkan_daftar_tugas, selesaikan_tugas]
     tools_by_name = {t.name: t for t in tools}
 
     utama = init_chat_model(
@@ -145,7 +215,7 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
                 output = await tools_by_name[call["name"]].ainvoke(call["args"])
             except Exception as e:
                 output = f"Error: {e}"
-            hasil.append(ToolMessage(content=output, tool_call_id=call["id"]))
+            hasil.append(ToolMessage(content=output, tool_call_id=call["id"], name=call["name"]))
         return {"messages": hasil}
 
     def lanjut_atau_selesai(state: State) -> Literal["konfirmasi", END]:

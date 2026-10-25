@@ -25,7 +25,7 @@ from google import genai
 from pydantic import BaseModel, Field, field_validator
 
 import db
-from langchain.messages import HumanMessage
+from langchain.messages import HumanMessage, ToolMessage
 from langgraph.types import Command as GraphCommand
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
@@ -115,6 +115,10 @@ class BukaCB(CallbackData, prefix="buka"):
 
 class KonfirmasiCB(CallbackData, prefix="konf"):
     pilihan: str
+
+
+class SelesaiCB(CallbackData, prefix="sls"):
+    id: int
 
 
 def rapikan(teks: str) -> str:
@@ -389,7 +393,25 @@ def config_untuk(chat_id: int) -> dict:
     return {"configurable": {"thread_id": str(chat_id)}}
 
 
-async def kirim_hasil(message: Message, hasil: dict) -> None:
+async def tampilan_tugas(pool: asyncpg.Pool) -> tuple[str, InlineKeyboardMarkup | None]:
+    rows = await db.daftar_tugas_aktif(pool)
+    if not rows:
+        return asisten.format_daftar_tugas(rows), None
+    builder = InlineKeyboardBuilder()
+    builder.button(text="✔ Tandai selesai", callback_data="pilih_selesai")
+    return asisten.format_daftar_tugas(rows), builder.as_markup()
+
+
+def tool_dipanggil(hasil: dict, nama: str) -> bool:
+    for m in reversed(hasil["messages"]):
+        if isinstance(m, HumanMessage):  # cuma cek giliran terakhir
+            return False
+        if isinstance(m, ToolMessage) and m.name == nama:
+            return True
+    return False
+
+
+async def kirim_hasil(message: Message, hasil: dict, pool: asyncpg.Pool) -> None:
     if "__interrupt__" in hasil:
         builder = InlineKeyboardBuilder()
         builder.button(text="✅ Ya", callback_data=KonfirmasiCB(pilihan="ya"))
@@ -405,9 +427,45 @@ async def kirim_hasil(message: Message, hasil: dict) -> None:
         jawaban = "✅ Udah aku proses."
     await message.answer(rapikan(jawaban))
 
+    if tool_dipanggil(hasil, "tampilkan_daftar_tugas"):
+        teks, keyboard = await tampilan_tugas(pool)
+        await message.answer(teks, reply_markup=keyboard)
+
+
+@dp.message(Command("tugas"))
+async def perintah_tugas(message: Message, pool: asyncpg.Pool):
+    teks, keyboard = await tampilan_tugas(pool)
+    await message.answer(teks, reply_markup=keyboard)
+
+
+@dp.callback_query(F.data == "daftar_tugas")
+async def kembali_ke_tugas(callback: CallbackQuery, pool: asyncpg.Pool):
+    teks, keyboard = await tampilan_tugas(pool)
+    await callback.message.edit_text(teks, reply_markup=keyboard)
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "pilih_selesai")
+async def pilih_selesai(callback: CallbackQuery, pool: asyncpg.Pool):
+    rows = await db.daftar_tugas_aktif(pool)
+    builder = InlineKeyboardBuilder()
+    for r in rows[:15]:
+        builder.row(InlineKeyboardButton(text=r["judul"], callback_data=SelesaiCB(id=r["id"]).pack()))
+    builder.row(InlineKeyboardButton(text="◀ Kembali", callback_data="daftar_tugas"))
+    await callback.message.edit_text("Mana yang udah selesai?", reply_markup=builder.as_markup())
+    await callback.answer()
+
+
+@dp.callback_query(SelesaiCB.filter())
+async def tandai_selesai(callback: CallbackQuery, callback_data: SelesaiCB, pool: asyncpg.Pool):
+    judul = await db.selesaikan_tugas(pool, callback_data.id)
+    teks, keyboard = await tampilan_tugas(pool)
+    await callback.message.edit_text(teks, reply_markup=keyboard)
+    await callback.answer(f"🎉 {judul} selesai!" if judul else "Tugas ini udah nggak aktif.")
+
 
 @dp.callback_query(KonfirmasiCB.filter())
-async def konfirmasi(callback: CallbackQuery, callback_data: KonfirmasiCB, agen):
+async def konfirmasi(callback: CallbackQuery, callback_data: KonfirmasiCB, agen, pool: asyncpg.Pool):
     config = config_untuk(callback.message.chat.id)
     keadaan = await agen.aget_state(config)
     if not keadaan.next:
@@ -424,15 +482,15 @@ async def konfirmasi(callback: CallbackQuery, callback_data: KonfirmasiCB, agen)
         logging.exception("Asisten gagal melanjutkan")
         await callback.message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
         return
-    await kirim_hasil(callback.message, hasil)
+    await kirim_hasil(callback.message, hasil, pool)
 
 
 @dp.message(F.text)
-async def ngobrol(message: Message, agen):
+async def ngobrol(message: Message, agen, pool: asyncpg.Pool):
     config = config_untuk(message.chat.id)
     keadaan = await agen.aget_state(config)
     if keadaan.next:
-        await message.answer("Masih ada konfirmasi yang nunggu. Tekan ✅ Simpan atau ❌ Batal dulu ya.")
+        await message.answer("Masih ada konfirmasi yang nunggu. Tekan ✅ Ya atau ❌ Batal dulu ya.")
         return
 
     await message.bot.send_chat_action(message.chat.id, "typing")
@@ -444,7 +502,7 @@ async def ngobrol(message: Message, agen):
         await message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
         return
     logging.info("Asisten menjawab dalam %.1f detik", time.perf_counter() - mulai)
-    await kirim_hasil(message, hasil)
+    await kirim_hasil(message, hasil, pool)
 
 
 async def main():
@@ -465,7 +523,10 @@ async def main():
     dp["pool"] = pool
     dp["agen"] = asisten.buat_asisten(pool, checkpointer)
     bot = Bot(TOKEN)
-    await bot.set_my_commands([BotCommand(command="riwayat", description="Lihat riwayat penjelasan")])
+    await bot.set_my_commands([
+        BotCommand(command="tugas", description="Lihat daftar tugas"),
+        BotCommand(command="riwayat", description="Lihat riwayat penjelasan"),
+    ])
     try:
         await dp.start_polling(bot)
     finally:
