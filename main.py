@@ -25,6 +25,10 @@ from google import genai
 from pydantic import BaseModel, Field, field_validator
 
 import db
+from langchain.messages import HumanMessage
+from langgraph.types import Command
+
+import asisten
 
 load_dotenv(override=True)
 TOKEN = os.environ["BOT_TOKEN"]
@@ -104,6 +108,10 @@ class BukaCB(CallbackData, prefix="buka"):
     id: int
     topik: str
     hal: int
+
+
+class KonfirmasiCB(CallbackData, prefix="konf"):
+    pilihan: str
 
 
 def rapikan(teks: str) -> str:
@@ -375,14 +383,24 @@ async def handle_link_x(message: Message, pool: asyncpg.Pool):
 
 
 @dp.message(F.text)
-async def echo(message: Message):
-    await message.answer(f"Kamu bilang: {message.text}")
+async def ngobrol(message: Message, agen):
+    await message.bot.send_chat_action(message.chat.id, "typing")
+    mulai = time.perf_counter()
+    try:
+        hasil = await agen.ainvoke({"messages": [HumanMessage(content=message.text)]})
+    except Exception:
+        logging.exception("Asisten gagal menjawab")
+        await message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
+        return
+    await message.answer(rapikan(hasil["messages"][-1].text))
+    logging.info("Asisten menjawab dalam %.1f detik", time.perf_counter() - mulai)
 
 
 async def main():
     logging.basicConfig(level=logging.INFO)
     pool = await db.buat_pool(DATABASE_URL)
     dp["pool"] = pool
+    dp["agen"] = asisten.buat_asisten(pool)
     bot = Bot(TOKEN)
     await bot.set_my_commands([BotCommand(command="riwayat", description="Lihat riwayat penjelasan")])
     try:

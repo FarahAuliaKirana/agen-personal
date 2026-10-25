@@ -78,3 +78,23 @@ async def daftar_inbox(
         kategori, topik,
     )
     return rows, total
+
+
+
+async def simpan_tugas(
+    pool: asyncpg.Pool, *, judul: str, deadline, langkah_pertama: str
+) -> int:
+    return await pool.fetchval(
+        "insert into tasks (judul, deadline, langkah_pertama) values ($1, $2, $3) returning id",
+        judul, deadline, langkah_pertama,
+    )
+
+
+async def daftar_tugas_aktif(pool: asyncpg.Pool) -> list[asyncpg.Record]:
+    return await pool.fetch(
+        """
+        select id, judul, deadline, langkah_pertama from tasks
+        where status = 'aktif'
+        order by deadline nulls last, id
+        """
+    )
