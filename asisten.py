@@ -201,8 +201,10 @@ class PemilihModel:
             except Exception as e:
                 error_terakhir = e
                 teks = str(e)
-                if "429" in teks or "RESOURCE_EXHAUSTED" in teks:
-                    jeda = timedelta(hours=1)  # kuota habis
+                if "per day" in teks.lower() or "PerDay" in teks:
+                    jeda = timedelta(hours=1)  # jatah harian habis
+                elif "429" in teks or "RESOURCE_EXHAUSTED" in teks:
+                    jeda = timedelta(minutes=1)  # jatah per menit habis, cepat pulih
                 elif "503" in teks or "UNAVAILABLE" in teks:
                     jeda = timedelta(minutes=5)  # server lagi penuh
                 else:
@@ -258,11 +260,7 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
     tools = [tambah_tugas, lihat_tugas, tampilkan_daftar_tugas, selesaikan_tugas]
     tools_by_name = {t.name: t for t in tools}
 
-    model_utama = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
     daftar = [
-        (model_utama, init_chat_model(
-            f"google_genai:{model_utama}", temperature=0, max_retries=0, timeout=30
-        ).bind_tools(tools)),
         ("gemini-3.1-flash-lite", init_chat_model(
             "google_genai:gemini-3.1-flash-lite", temperature=0, max_retries=0, timeout=60
         ).bind_tools(tools)),
@@ -272,6 +270,9 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
         daftar.append((nama_groq, init_chat_model(
             f"groq:{nama_groq}", temperature=0, max_retries=0, timeout=60
         ).bind_tools(tools)))
+    daftar.append(("gemini-3.8-flash", init_chat_model(
+        "google_genai:gemini-3.8-flash", temperature=0, max_retries=0, timeout=30
+    ).bind_tools(tools)))
     model = PemilihModel(daftar)
 
     async def panggil_llm(state: State):
@@ -284,8 +285,13 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
             max_tokens=BATAS_RIWAYAT,
             start_on="human",
         )
-        jawaban = await model.ainvoke([sistem] + riwayat)
+        try:
+            jawaban = await model.ainvoke([sistem] + riwayat)
+        except Exception:
+            logging.exception("Semua model gagal menjawab")
+            jawaban = AIMessage(content="Maaf, semua model AI lagi penuh. Coba lagi beberapa menit lagi ya 🙏")
         return {"messages": [jawaban]}
+    
 
     async def konfirmasi(state: State) -> Command[Literal["jalankan_tool", "__end__"]]:
         calls = state["messages"][-1].tool_calls

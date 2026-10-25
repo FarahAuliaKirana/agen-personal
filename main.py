@@ -466,7 +466,7 @@ async def kirim_hasil(message: Message, hasil: dict, pool: asyncpg.Pool) -> None
         return
 
     terakhir = hasil["messages"][-1]
-    jawaban = terakhir.text() if callable(terakhir.text) else terakhir.text
+    jawaban = terakhir.text if isinstance(terakhir.text, str) else terakhir.text()
     if not jawaban.strip():
         logging.warning("Jawaban akhir kosong, isi: %r", terakhir.content)
         jawaban = "✅ Udah aku proses."
