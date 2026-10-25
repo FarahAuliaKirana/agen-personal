@@ -7,14 +7,21 @@ async def buat_pool(url: str) -> asyncpg.Pool:
     return await asyncpg.create_pool(url, min_size=1, max_size=3)
 
 
-async def cari_inbox(pool: asyncpg.Pool, url: str) -> dict | None:
-    row = await pool.fetchrow("select * from inbox where url = $1", url)
-    if row is None:
-        return None
+def _ke_dict(row: asyncpg.Record) -> dict:
     data = dict(row)
     data["poin_penting"] = json.loads(data["poin_penting"])
     data["istilah"] = json.loads(data["istilah"])
     return data
+
+
+async def cari_inbox(pool: asyncpg.Pool, url: str) -> dict | None:
+    row = await pool.fetchrow("select * from inbox where url = $1", url)
+    return _ke_dict(row) if row else None
+
+
+async def ambil_inbox(pool: asyncpg.Pool, inbox_id: int) -> dict | None:
+    row = await pool.fetchrow("select * from inbox where id = $1", inbox_id)
+    return _ke_dict(row) if row else None
 
 
 async def simpan_inbox(
@@ -32,3 +39,20 @@ async def simpan_inbox(
         p["analogi"], json.dumps(p["istilah"]),
         p["kategori"], p["topik"], p["keyakinan"], p["alasan_keyakinan"],
     )
+
+
+async def hitung_per_kategori(pool: asyncpg.Pool) -> list[asyncpg.Record]:
+    return await pool.fetch(
+        "select kategori, count(*) as jumlah from inbox group by kategori order by jumlah desc"
+    )
+
+
+async def daftar_per_kategori(
+    pool: asyncpg.Pool, kategori: str, *, offset: int, limit: int
+) -> tuple[list[asyncpg.Record], int]:
+    rows = await pool.fetch(
+        "select id, judul from inbox where kategori = $1 order by dibuat_pada desc limit $2 offset $3",
+        kategori, limit, offset,
+    )
+    total = await pool.fetchval("select count(*) from inbox where kategori = $1", kategori)
+    return rows, total
