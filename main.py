@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field, field_validator
 
 import db
 from langchain.messages import HumanMessage
-from langgraph.types import Command
+from langgraph.types import Command as GraphCommand
 
 import asisten
 
@@ -382,18 +382,66 @@ async def handle_link_x(message: Message, pool: asyncpg.Pool):
         await message.answer("⚠️ Penjelasan di atas gagal disimpan ke riwayat.")
 
 
+def config_untuk(chat_id: int) -> dict:
+    return {"configurable": {"thread_id": str(chat_id)}}
+
+
+async def kirim_hasil(message: Message, hasil: dict) -> None:
+    if "__interrupt__" in hasil:
+        builder = InlineKeyboardBuilder()
+        builder.button(text="✅ Simpan", callback_data=KonfirmasiCB(pilihan="ya"))
+        builder.button(text="❌ Batal", callback_data=KonfirmasiCB(pilihan="batal"))
+        ringkasan = hasil["__interrupt__"][0].value
+        await message.answer(f"Simpan tugas ini?\n\n{ringkasan}", reply_markup=builder.as_markup())
+        return
+
+    terakhir = hasil["messages"][-1]
+    jawaban = terakhir.text() if callable(terakhir.text) else terakhir.text
+    if not jawaban.strip():
+        logging.warning("Jawaban akhir kosong, isi: %r", terakhir.content)
+        jawaban = "✅ Udah aku proses."
+    await message.answer(rapikan(jawaban))
+
+
+@dp.callback_query(KonfirmasiCB.filter())
+async def konfirmasi(callback: CallbackQuery, callback_data: KonfirmasiCB, agen):
+    config = config_untuk(callback.message.chat.id)
+    keadaan = await agen.aget_state(config)
+    if not keadaan.next:
+        await callback.answer("Konfirmasi ini udah kedaluwarsa.", show_alert=True)
+        return
+
+    label = "✅ Disimpan" if callback_data.pilihan == "ya" else "❌ Dibatalkan"
+    await callback.message.edit_text(f"{callback.message.text}\n\n{label}")
+    await callback.answer()
+
+    try:
+        hasil = await agen.ainvoke(GraphCommand(resume=callback_data.pilihan), config)
+    except Exception:
+        logging.exception("Asisten gagal melanjutkan")
+        await callback.message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
+        return
+    await kirim_hasil(callback.message, hasil)
+
+
 @dp.message(F.text)
 async def ngobrol(message: Message, agen):
+    config = config_untuk(message.chat.id)
+    keadaan = await agen.aget_state(config)
+    if keadaan.next:
+        await message.answer("Masih ada konfirmasi yang nunggu. Tekan ✅ Simpan atau ❌ Batal dulu ya.")
+        return
+
     await message.bot.send_chat_action(message.chat.id, "typing")
     mulai = time.perf_counter()
     try:
-        hasil = await agen.ainvoke({"messages": [HumanMessage(content=message.text)]})
+        hasil = await agen.ainvoke({"messages": [HumanMessage(content=message.text)]}, config)
     except Exception:
         logging.exception("Asisten gagal menjawab")
         await message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
         return
-    await message.answer(rapikan(hasil["messages"][-1].text))
     logging.info("Asisten menjawab dalam %.1f detik", time.perf_counter() - mulai)
+    await kirim_hasil(message, hasil)
 
 
 async def main():
