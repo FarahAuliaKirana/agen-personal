@@ -27,6 +27,9 @@ from pydantic import BaseModel, Field, field_validator
 import db
 from langchain.messages import HumanMessage
 from langgraph.types import Command as GraphCommand
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
 
 import asisten
 
@@ -389,10 +392,10 @@ def config_untuk(chat_id: int) -> dict:
 async def kirim_hasil(message: Message, hasil: dict) -> None:
     if "__interrupt__" in hasil:
         builder = InlineKeyboardBuilder()
-        builder.button(text="✅ Simpan", callback_data=KonfirmasiCB(pilihan="ya"))
+        builder.button(text="✅ Ya", callback_data=KonfirmasiCB(pilihan="ya"))
         builder.button(text="❌ Batal", callback_data=KonfirmasiCB(pilihan="batal"))
         ringkasan = hasil["__interrupt__"][0].value
-        await message.answer(f"Simpan tugas ini?\n\n{ringkasan}", reply_markup=builder.as_markup())
+        await message.answer(f"Konfirmasi dulu ya:\n\n{ringkasan}", reply_markup=builder.as_markup())
         return
 
     terakhir = hasil["messages"][-1]
@@ -411,7 +414,7 @@ async def konfirmasi(callback: CallbackQuery, callback_data: KonfirmasiCB, agen)
         await callback.answer("Konfirmasi ini udah kedaluwarsa.", show_alert=True)
         return
 
-    label = "✅ Disimpan" if callback_data.pilihan == "ya" else "❌ Dibatalkan"
+    label = "✅ Oke" if callback_data.pilihan == "ya" else "❌ Dibatalkan"
     await callback.message.edit_text(f"{callback.message.text}\n\n{label}")
     await callback.answer()
 
@@ -447,15 +450,28 @@ async def ngobrol(message: Message, agen):
 async def main():
     logging.basicConfig(level=logging.INFO)
     pool = await db.buat_pool(DATABASE_URL)
+    pool_memori = AsyncConnectionPool(
+        DATABASE_URL,
+        min_size=1,
+        max_size=3,
+        open=False,
+        check=AsyncConnectionPool.check_connection,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+    )
+    await pool_memori.open()
+    checkpointer = AsyncPostgresSaver(pool_memori)
+    await checkpointer.setup()
+
     dp["pool"] = pool
-    dp["agen"] = asisten.buat_asisten(pool)
+    dp["agen"] = asisten.buat_asisten(pool, checkpointer)
     bot = Bot(TOKEN)
     await bot.set_my_commands([BotCommand(command="riwayat", description="Lihat riwayat penjelasan")])
     try:
         await dp.start_polling(bot)
     finally:
+        await pool_memori.close()
         await pool.close()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)

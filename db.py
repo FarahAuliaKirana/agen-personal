@@ -98,3 +98,16 @@ async def daftar_tugas_aktif(pool: asyncpg.Pool) -> list[asyncpg.Record]:
         order by deadline nulls last, id
         """
     )
+
+
+
+
+async def selesaikan_tugas(pool: asyncpg.Pool, tugas_id: int) -> str | None:
+    return await pool.fetchval(
+        """
+        update tasks set status = 'selesai', selesai_pada = now()
+        where id = $1 and status = 'aktif'
+        returning judul
+        """,
+        tugas_id,
+    )
