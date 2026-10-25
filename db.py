@@ -208,3 +208,24 @@ async def ambil_checkin_jatuh_tempo(pool: asyncpg.Pool, *, menit: int) -> list[a
 
 async def simpan_catatan(pool: asyncpg.Pool, tugas_id: int, catatan: str) -> None:
     await pool.execute("update tasks set catatan = $2 where id = $1", tugas_id, catatan)
+
+
+
+
+async def simpan_tugas_rinci(
+    pool: asyncpg.Pool, *, judul: str, deadline, matkul: str | None, rincian: dict, langkah: list[str]
+) -> int:
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            tugas_id = await conn.fetchval(
+                """
+                insert into tasks (judul, deadline, langkah_pertama, matkul, rincian)
+                values ($1, $2, $3, $4, $5::jsonb) returning id
+                """,
+                judul, deadline, langkah[0] if langkah else "", matkul, json.dumps(rincian),
+            )
+            await conn.executemany(
+                "insert into langkah_tugas (tugas_id, urutan, teks) values ($1, $2, $3)",
+                [(tugas_id, i, teks) for i, teks in enumerate(langkah, start=1)],
+            )
+            return tugas_id

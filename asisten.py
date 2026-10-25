@@ -14,9 +14,9 @@ from langgraph.types import Command, interrupt
 from typing_extensions import TypedDict
 
 import db
+import logging
 
 WIB = timezone(timedelta(hours=7), "WIB")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 TOOL_TULIS = {"tambah_tugas", "selesaikan_tugas"}  # tool yang mengubah data, wajib konfirmasi
 BATAS_RIWAYAT = 30  # jumlah pesan terakhir yang dikirim ke LLM
 JAM_TENANG_MULAI = 23
@@ -180,6 +180,38 @@ def ringkas_aksi(call: dict) -> str:
     return f"{call['name']}: {args}"
 
 
+class PemilihModel:
+    """Coba model berurutan. Model yang baru gagal diistirahatkan dulu, supaya pesan berikutnya
+    tidak buang waktu mencoba model yang kuotanya habis."""
+
+    def __init__(self, models: list[tuple[str, object]]):
+        self.models = models  # pasangan (nama, model yang sudah bind_tools)
+        self.istirahat_sampai: dict[str, datetime] = {}
+
+    async def ainvoke(self, pesan):
+        sekarang = datetime.now(WIB)
+        siap = [(n, m) for n, m in self.models if self.istirahat_sampai.get(n, sekarang) <= sekarang]
+        if not siap:  # semua lagi istirahat: coba yang paling cepat selesai istirahatnya
+            siap = sorted(self.models, key=lambda nm: self.istirahat_sampai[nm[0]])
+
+        error_terakhir = None
+        for nama, model in siap:
+            try:
+                return await model.ainvoke(pesan)
+            except Exception as e:
+                error_terakhir = e
+                teks = str(e)
+                if "429" in teks or "RESOURCE_EXHAUSTED" in teks:
+                    jeda = timedelta(hours=1)  # kuota habis
+                elif "503" in teks or "UNAVAILABLE" in teks:
+                    jeda = timedelta(minutes=5)  # server lagi penuh
+                else:
+                    jeda = timedelta(minutes=1)
+                self.istirahat_sampai[nama] = datetime.now(WIB) + jeda
+                logging.warning("Model %s gagal (%s), diistirahatkan %s", nama, type(e).__name__, jeda)
+        raise error_terakhir
+    
+
 def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
     @tool
     async def tambah_tugas(judul: str, deadline: str | None = None, langkah_pertama: str = "") -> str:
@@ -226,11 +258,21 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
     tools = [tambah_tugas, lihat_tugas, tampilkan_daftar_tugas, selesaikan_tugas]
     tools_by_name = {t.name: t for t in tools}
 
-    utama = init_chat_model(
-        f"google_genai:{GEMINI_MODEL}", temperature=0, max_retries=1, timeout=20
-    ).bind_tools(tools)
-    cadangan = init_chat_model("google_genai:gemini-3.1-flash-lite", temperature=0).bind_tools(tools)
-    model = utama.with_fallbacks([cadangan])
+    model_utama = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+    daftar = [
+        (model_utama, init_chat_model(
+            f"google_genai:{model_utama}", temperature=0, max_retries=0, timeout=30
+        ).bind_tools(tools)),
+        ("gemini-3.1-flash-lite", init_chat_model(
+            "google_genai:gemini-3.1-flash-lite", temperature=0, max_retries=0, timeout=60
+        ).bind_tools(tools)),
+    ]
+    if os.environ.get("GROQ_API_KEY"):
+        nama_groq = os.environ["GROQ_MODEL"]
+        daftar.append((nama_groq, init_chat_model(
+            f"groq:{nama_groq}", temperature=0, max_retries=0, timeout=60
+        ).bind_tools(tools)))
+    model = PemilihModel(daftar)
 
     async def panggil_llm(state: State):
         sekarang = datetime.now(WIB).strftime("%A %Y-%m-%d %H:%M")

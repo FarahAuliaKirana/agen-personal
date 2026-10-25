@@ -33,20 +33,25 @@ from langgraph.types import Command as GraphCommand
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
+from langfuse.langchain import CallbackHandler
 
 import asisten
+import dokumen
 
 load_dotenv(override=True)
 TOKEN = os.environ["BOT_TOKEN"]
 OWNER_ID = int(os.environ["OWNER_CHAT_ID"])
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+DOKUMEN_MODEL = os.environ.get("DOKUMEN_MODEL", "gemini-3.1-flash-lite")
 DATABASE_URL = os.environ["DATABASE_URL"]
 
 gemini = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+langfuse_handler = CallbackHandler() if os.environ.get("LANGFUSE_SECRET_KEY") else None
 
 dp = Dispatcher()
 dp.message.filter(F.chat.id == OWNER_ID)  # cuma kamu yang dilayani
 dp.callback_query.filter(F.from_user.id == OWNER_ID)  # tombol juga cuma buat kamu
+sedang_berpikir = asyncio.Lock()  # agent cuma boleh memproses satu pesan dalam satu waktu
 
 X_LINK = re.compile(r"https?://(?:www\.)?(?:x|twitter)\.com/(\w+)/status/(\d+)")
 TANDA_DILARANG = re.compile(r"\s*[—;]\s*|\s+–\s+")
@@ -135,6 +140,10 @@ class ReminderCB(CallbackData, prefix="rem"):
 class CheckinCB(CallbackData, prefix="chk"):
     aksi: str
     id: int
+
+
+class DokumenCB(CallbackData, prefix="dok"):
+    pilihan: str
 
 
 class Catatan(StatesGroup):
@@ -419,7 +428,11 @@ async def handle_link_x(message: Message, pool: asyncpg.Pool):
 
 
 def config_untuk(chat_id: int) -> dict:
-    return {"configurable": {"thread_id": str(chat_id)}}
+    config = {"configurable": {"thread_id": str(chat_id)}}
+    if langfuse_handler:
+        config["callbacks"] = [langfuse_handler]
+        config["metadata"] = {"langfuse_session_id": str(chat_id)}
+    return config
 
 
 async def tampilan_tugas(pool: asyncpg.Pool) -> tuple[str, InlineKeyboardMarkup | None]:
@@ -508,45 +521,128 @@ async def konfirmasi(callback: CallbackQuery, callback_data: KonfirmasiCB, agen,
     await callback.message.edit_text(f"{callback.message.text}\n\n{label}")
     await callback.answer()
 
-    try:
-        hasil = await agen.ainvoke(GraphCommand(resume=callback_data.pilihan), config)
-    except Exception:
-        logging.exception("Asisten gagal melanjutkan")
-        await callback.message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
+    if sedang_berpikir.locked():
+        await callback.message.answer("⏳ Bentar, aku masih mikirin pesan sebelumnya.")
         return
-    await kirim_hasil(callback.message, hasil, pool)
+    async with sedang_berpikir:
+        try:
+            hasil = await agen.ainvoke(GraphCommand(resume=callback_data.pilihan), config)
+        except Exception:
+            logging.exception("Asisten gagal melanjutkan")
+            await callback.message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
+            return
+        await kirim_hasil(callback.message, hasil, pool)
+
+
+
+async def proses_dokumen(
+    message: Message, state: FSMContext, *, pdf: bytes | None = None, teks: str | None = None
+) -> None:
+    await message.bot.send_chat_action(message.chat.id, "typing")
+    try:
+        rincian = await dokumen.rinci_tugas(
+            gemini, DOKUMEN_MODEL, pdf=pdf, teks=teks, thinking_level=None
+        )
+    except Exception:
+        logging.exception("Gagal membaca dokumen tugas")
+        await message.answer("Maaf, aku gagal baca dokumennya. Coba kirim ulang bentar lagi ya.")
+        return
+
+    if not rincian.ini_tugas:
+        await message.answer("Hmm, ini kayaknya bukan instruksi tugas. Kalau mau dicatat, ketik aja tugasnya ya.")
+        return
+
+    await state.update_data(rincian=rincian.model_dump())
+    builder = InlineKeyboardBuilder()
+    builder.button(text="✅ Simpan", callback_data=DokumenCB(pilihan="ya"))
+    builder.button(text="❌ Batal", callback_data=DokumenCB(pilihan="batal"))
+    await message.answer(
+        rapikan("Konfirmasi dulu ya:\n\n" + dokumen.format_rincian(rincian)),
+        reply_markup=builder.as_markup(),
+    )
+
+
+@dp.message(F.document.mime_type == "application/pdf")
+async def terima_pdf(message: Message, state: FSMContext):
+    if (message.document.file_size or 0) > 20 * 1024 * 1024:
+        await message.answer("File-nya lebih dari 20 MB, bot Telegram nggak bisa unduh. Coba kecilin dulu ya.")
+        return
+    await message.answer("📄 Bentar, aku baca dulu dokumennya...")
+    berkas = await message.bot.download(message.document)
+    await proses_dokumen(message, state, pdf=berkas.read(), teks=message.caption)
+
+
+@dp.message(F.text, F.forward_origin | (F.text.len() > 400))
+async def terima_pengumuman(message: Message, state: FSMContext):
+    await message.answer("📄 Bentar, aku baca dulu pengumumannya...")
+    await proses_dokumen(message, state, teks=message.text)
+
+
+@dp.callback_query(DokumenCB.filter())
+async def konfirmasi_dokumen(
+    callback: CallbackQuery, callback_data: DokumenCB, state: FSMContext, pool: asyncpg.Pool
+):
+    simpanan = (await state.get_data()).get("rincian")
+    if not simpanan:
+        await callback.answer("Konfirmasi ini udah kedaluwarsa. Kirim ulang dokumennya ya.", show_alert=True)
+        return
+    await state.update_data(rincian=None)
+
+    if callback_data.pilihan != "ya":
+        await callback.message.edit_text(f"{callback.message.text}\n\n❌ Dibatalkan")
+        await callback.answer()
+        return
+
+    r = dokumen.RincianTugas.model_validate(simpanan)
+    try:
+        waktu = asisten.baca_waktu(r.deadline)
+    except ValueError:
+        waktu = None
+    tugas_id = await db.simpan_tugas_rinci(
+        pool, judul=r.judul, deadline=waktu, matkul=r.matkul, rincian=simpanan, langkah=r.langkah
+    )
+    for w in asisten.jadwal_reminder(waktu):
+        await db.tambah_reminder(pool, tugas_id, w)
+
+    await callback.message.edit_text(f"{callback.message.text}\n\n✅ Disimpan")
+    await callback.answer("Tersimpan!")
 
 
 @dp.message(F.text)
 async def ngobrol(message: Message, agen, pool: asyncpg.Pool):
-    config = config_untuk(message.chat.id)
-    keadaan = await agen.aget_state(config)
-    if keadaan.next:
-        if keadaan.interrupts:
-            await message.answer("Ada yang masih nunggu konfirmasi, ini aku kirim ulang ya 👇")
-            await kirim_konfirmasi(message, keadaan.interrupts[0].value)
-            return
-        # proses sebelumnya terputus (misalnya bot restart), lanjutkan dulu dari checkpoint
-        await message.answer("Tadi ada proses yang kepotong, aku lanjutin dulu ya. Habis ini kirim ulang pesanmu.")
-        try:
-            hasil = await agen.ainvoke(None, config)
-        except Exception:
-            logging.exception("Gagal melanjutkan proses yang terputus")
-            await message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
-            return
-        await kirim_hasil(message, hasil, pool)
+    if sedang_berpikir.locked():
+        await message.answer("⏳ Bentar, aku masih mikirin pesan sebelumnya. Kirim lagi abis aku jawab ya.")
         return
 
-    await message.bot.send_chat_action(message.chat.id, "typing")
-    mulai = time.perf_counter()
-    try:
-        hasil = await agen.ainvoke({"messages": [HumanMessage(content=message.text)]}, config)
-    except Exception:
-        logging.exception("Asisten gagal menjawab")
-        await message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
-        return
-    logging.info("Asisten menjawab dalam %.1f detik", time.perf_counter() - mulai)
-    await kirim_hasil(message, hasil, pool)
+    async with sedang_berpikir:
+        config = config_untuk(message.chat.id)
+        keadaan = await agen.aget_state(config)
+        if keadaan.next:
+            if keadaan.interrupts:
+                await message.answer("Ada yang masih nunggu konfirmasi, ini aku kirim ulang ya 👇")
+                await kirim_konfirmasi(message, keadaan.interrupts[0].value)
+                return
+            # proses sebelumnya terputus (misalnya bot restart), lanjutkan dulu dari checkpoint
+            await message.answer("Tadi ada proses yang kepotong, aku lanjutin dulu ya. Habis ini kirim ulang pesanmu.")
+            try:
+                hasil = await agen.ainvoke(None, config)
+            except Exception:
+                logging.exception("Gagal melanjutkan proses yang terputus")
+                await message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
+                return
+            await kirim_hasil(message, hasil, pool)
+            return
+
+        await message.bot.send_chat_action(message.chat.id, "typing")
+        mulai = time.perf_counter()
+        try:
+            hasil = await agen.ainvoke({"messages": [HumanMessage(content=message.text)]}, config)
+        except Exception:
+            logging.exception("Asisten gagal menjawab")
+            await message.answer("Maaf, aku lagi error. Coba lagi bentar ya.")
+            return
+        logging.info("Asisten menjawab dalam %.1f detik", time.perf_counter() - mulai)
+        await kirim_hasil(message, hasil, pool)
 
 
 async def worker_reminder(bot: Bot, pool: asyncpg.Pool) -> None:
