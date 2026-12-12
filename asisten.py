@@ -1,11 +1,11 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 import operator
 import os
 
 import asyncpg
 from langchain.chat_models import init_chat_model
-from langchain.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage
+from langchain.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain.tools import tool
 from langchain_core.messages import trim_messages
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -15,9 +15,10 @@ from typing_extensions import TypedDict
 
 import db
 import logging
+import keuangan 
 
 WIB = timezone(timedelta(hours=7), "WIB")
-TOOL_TULIS = {"tambah_tugas", "selesaikan_tugas"}  # tool yang mengubah data, wajib konfirmasi
+TOOL_TULIS = {"tambah_tugas", "selesaikan_tugas", "catat_transaksi"}  # tool yang mengubah data, wajib konfirmasi
 BATAS_RIWAYAT = 30  # jumlah pesan terakhir yang dikirim ke LLM
 JAM_TENANG_MULAI = 23
 JAM_TENANG_SELESAI = 5
@@ -33,8 +34,39 @@ Kalau user bilang sudah selesai mengerjakan sesuatu, panggil lihat_tugas dulu un
 User akan diminta konfirmasi lewat tombol sebelum data diubah, jadi jangan tanya konfirmasi sendiri.
 Kalau user minta lihat daftar tugas atau jadwalnya, panggil tampilkan_daftar_tugas, lalu jawab satu kalimat pendek saja karena daftarnya tampil otomatis.
 Kalau user tanya hal spesifik soal satu tugas, panggil lihat_tugas lagi (jangan pakai hasil lama) dan salin teks waktunya persis.
-Kalau bukan soal tugas, jawab singkat saja.
+
+Keuangan:
+Kalau user menyebut uang masuk, uang keluar, beli sesuatu, atau pindah dana, panggil catat_transaksi sekali per transaksi.
+Akun yang sah: {akun}
+Kategori pengeluaran: {pengeluaran}
+Kategori pemasukan: {pemasukan}
+Pilih akun dan kategori HANYA dari daftar di atas. Kalau akun tidak disebut, tanya dulu, jangan menebak.
+"15rb" artinya 15000, "1,5jt" artinya 1500000. Tanggal default hari ini.
+Pindah uang antar akun sendiri (tarik tunai, top up Dana, nabung ke Jago) itu tipe Transfer, tanpa kategori.
+Kalau user tanya saldo, panggil lihat_saldo. Kalau tanya pengeluaran atau ringkasan bulan, panggil ringkasan_bulan.
+Hasil kedua tool itu tampil otomatis ke user, jadi jangan tulis ulang angkanya. Cukup satu kalimat komentar singkat yang membantu, misalnya kategori yang lewat anggaran.
+
+Kalau bukan soal tugas atau keuangan, jawab singkat saja.
 Jangan pakai titik koma dan jangan pakai em dash."""
+
+
+# nama lain yang mungkin user ketik untuk tiap akun (huruf kecil)
+SEBUTAN_AKUN = {
+    "Seabank": ["seabank", "sea bank", "sea"],
+    "Mandiri": ["mandiri", "livin"],
+    "Jago": ["jago"],
+    "Dana": ["dana"],
+    "Cash": ["cash", "tunai", "cas", "kes"],
+    "BNI": ["bni"],
+}
+
+
+def akun_disebut(messages: list, akun: str) -> bool:
+    """Cek apakah user benar-benar menyebut akun ini di 2 pesan terakhirnya.
+    2 pesan supaya jawaban susulan ("pake dana") tetap terhitung."""
+    pesan_user = [m.text.lower() for m in messages if isinstance(m, HumanMessage)][-2:]
+    teks = " ".join(pesan_user)
+    return any(s in teks for s in SEBUTAN_AKUN.get(akun, [akun.lower()]))
 
 
 class State(TypedDict):
@@ -177,6 +209,25 @@ def ringkas_aksi(call: dict) -> str:
         return teks
     if call["name"] == "selesaikan_tugas":
         return f"🎉 Tandai selesai: {args.get('judul') or '#' + str(args.get('tugas_id'))}"
+    if call["name"] == "catat_transaksi":
+        ikon = {"Pemasukan": "💰", "Pengeluaran": "💸", "Transfer": "🔁"}.get(args.get("tipe"), "📒")
+        try:
+            jumlah = keuangan.rupiah(int(args.get("jumlah", 0)))
+        except (TypeError, ValueError):
+            jumlah = str(args.get("jumlah"))
+        if args.get("tipe") == "Transfer":
+            bagian = [f"{ikon} Transfer {jumlah}", f"{args.get('akun')} → {args.get('ke_akun')}"]
+        else:
+            bagian = [f"{ikon} {args.get('tipe')} {jumlah}", args.get("kategori"), args.get("akun"), args.get("orang")]
+        baris = " · ".join(b for b in bagian if b)
+        if args.get("keterangan"):
+            baris += f"\n📝 {args['keterangan']}"
+        try:
+            tgl = date.fromisoformat(args["tanggal"]) if args.get("tanggal") else datetime.now(WIB).date()
+            baris += f"\n📅 {HARI[tgl.weekday()]} {tgl:%d/%m}"
+        except ValueError:
+            baris += f"\n📅 {args.get('tanggal')}"
+        return baris
     return f"{call['name']}: {args}"
 
 
@@ -257,7 +308,58 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
             return f"Tugas #{tugas_id} tidak ditemukan atau sudah tidak aktif."
         return f"Tugas #{tugas_id} '{selesai}' ditandai selesai."
 
-    tools = [tambah_tugas, lihat_tugas, tampilkan_daftar_tugas, selesaikan_tugas]
+    @tool
+    async def catat_transaksi(
+        tipe: Literal["Pemasukan", "Pengeluaran", "Transfer", "Pinjamkan", "Dibayar Balik", "Pinjam", "Bayar Utang"],
+        jumlah: int,
+        akun: str,
+        kategori: str | None = None,
+        ke_akun: str | None = None,
+        keterangan: str = "",
+        orang: str | None = None,
+        tanggal: str | None = None,
+        keyakinan: float | None = None,
+    ) -> str:
+        """Catat satu transaksi keuangan user.
+
+        Args:
+            tipe: Jenis transaksi. Pindah dana antar akun sendiri = Transfer.
+            jumlah: Nominal rupiah sebagai angka bulat positif, misalnya 15000.
+            akun: Akun sumber uang (atau akun penerima untuk Pemasukan), harus dari daftar akun.
+            kategori: Wajib untuk Pemasukan dan Pengeluaran, harus dari daftar kategori. Kosongkan untuk tipe lain.
+            ke_akun: Wajib hanya untuk Transfer, akun tujuan.
+            keterangan: Catatan singkat, misalnya "nasgor depan kos".
+            orang: Wajib untuk Pinjamkan, Dibayar Balik, Pinjam, Bayar Utang. Nama orangnya.
+            tanggal: Format YYYY-MM-DD. Kosongkan kalau hari ini.
+            keyakinan: Seberapa yakin kamu dengan kategori yang dipilih, 0 sampai 1.
+        """
+        tgl = date.fromisoformat(tanggal) if tanggal else datetime.now(WIB).date()
+        transaksi_id = await keuangan.simpan_transaksi(
+            pool, tanggal=tgl, tipe=tipe, akun=akun, jumlah=jumlah,
+            kategori=kategori if tipe in ("Pemasukan", "Pengeluaran") else None,
+            ke_akun=ke_akun if tipe == "Transfer" else None,
+            keterangan=keterangan or None, orang=orang,
+            sumber="chat", kategori_dari="model", keyakinan=keyakinan,
+        )
+        return f"Transaksi #{transaksi_id} tercatat."
+
+    @tool
+    async def lihat_saldo() -> str:
+        """Lihat saldo terkini setiap akun dan totalnya."""
+        return keuangan.format_saldo(await keuangan.saldo_per_akun(pool))
+
+    @tool
+    async def ringkasan_bulan(bulan: str | None = None) -> str:
+        """Ringkasan pemasukan, pengeluaran, dan kategori terbesar dalam satu bulan.
+
+        Args:
+            bulan: Tanggal mana saja di bulan itu, format YYYY-MM-DD. Kosongkan untuk bulan ini.
+        """
+        tgl = date.fromisoformat(bulan) if bulan else datetime.now(WIB).date()
+        return keuangan.format_ringkasan(await keuangan.ringkasan_bulan(pool, tgl))
+
+    tools = [tambah_tugas, lihat_tugas, tampilkan_daftar_tugas, selesaikan_tugas,
+             catat_transaksi, lihat_saldo, ringkasan_bulan]
     tools_by_name = {t.name: t for t in tools}
 
     daftar = [
@@ -274,10 +376,18 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
         "google_genai:gemini-3.8-flash", temperature=0, max_retries=0, timeout=30
     ).bind_tools(tools)))
     model = PemilihModel(daftar)
+    referensi: dict = {}  # daftar akun & kategori, diambil sekali dari database lalu disimpan
 
     async def panggil_llm(state: State):
         sekarang = datetime.now(WIB).strftime("%A %Y-%m-%d %H:%M")
-        sistem = SystemMessage(content=SISTEM.format(sekarang=sekarang))
+        if not referensi:
+            referensi.update(await keuangan.daftar_referensi(pool))
+        sistem = SystemMessage(content=SISTEM.format(
+            sekarang=sekarang,
+            akun=", ".join(referensi["akun"]),
+            pengeluaran=", ".join(referensi["pengeluaran"]),
+            pemasukan=", ".join(referensi["pemasukan"]),
+        ))
         riwayat = trim_messages(
             state["messages"],
             strategy="last",
@@ -293,11 +403,26 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
         return {"messages": [jawaban]}
     
 
-    async def konfirmasi(state: State) -> Command[Literal["jalankan_tool", "__end__"]]:
+    async def konfirmasi(state: State) -> Command[Literal["jalankan_tool", "panggil_llm", "__end__"]]:
         calls = state["messages"][-1].tool_calls
         tulis = [c for c in calls if c["name"] in TOOL_TULIS]
         if not tulis:  # cuma baca data, tidak perlu tanya
             return Command(goto="jalankan_tool")
+
+        # pengaman: model sering menebak akun. Kalau user tidak menyebutnya, suruh model bertanya.
+        tebakan = [
+            c for c in tulis
+            if c["name"] == "catat_transaksi" and not akun_disebut(state["messages"], c["args"].get("akun", ""))
+        ]
+        if tebakan:
+            tolak = [
+                ToolMessage(
+                    content="Belum dicatat: user tidak menyebut akunnya. Tanya user pakai akun apa, jangan menebak.",
+                    tool_call_id=c["id"], name=c["name"],
+                )
+                for c in calls
+            ]
+            return Command(goto="panggil_llm", update={"messages": tolak})
 
         keputusan = interrupt("\n\n".join(ringkas_aksi(c) for c in tulis))
         if keputusan == "ya":

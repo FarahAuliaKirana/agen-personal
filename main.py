@@ -444,13 +444,18 @@ async def tampilan_tugas(pool: asyncpg.Pool) -> tuple[str, InlineKeyboardMarkup 
     return asisten.format_daftar_tugas(rows), builder.as_markup()
 
 
-def tool_dipanggil(hasil: dict, nama: str) -> bool:
+def isi_tool(hasil: dict, nama: str) -> str | None:
+    """Isi hasil tool `nama` di giliran terakhir, atau None kalau tool itu tidak dipanggil."""
     for m in reversed(hasil["messages"]):
         if isinstance(m, HumanMessage):  # cuma cek giliran terakhir
-            return False
+            return None
         if isinstance(m, ToolMessage) and m.name == nama:
-            return True
-    return False
+            return m.content
+    return None
+
+
+def tool_dipanggil(hasil: dict, nama: str) -> bool:
+    return isi_tool(hasil, nama) is not None
 
 
 async def kirim_konfirmasi(message: Message, ringkasan: str) -> None:
@@ -472,6 +477,11 @@ async def kirim_hasil(message: Message, hasil: dict, pool: asyncpg.Pool) -> None
         jawaban = "✅ Udah aku proses."
     await message.answer(rapikan(jawaban))
 
+    for nama in ("lihat_saldo", "ringkasan_bulan"):
+        isi = isi_tool(hasil, nama)
+        if isi:
+            await message.answer(isi)
+            
     if tool_dipanggil(hasil, "tampilkan_daftar_tugas"):
         teks, keyboard = await tampilan_tugas(pool)
         await message.answer(teks, reply_markup=keyboard)
