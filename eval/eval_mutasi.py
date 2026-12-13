@@ -46,6 +46,12 @@ def baca_kasus(folder_data: Path) -> list[dict]:
     return kasus
 
 
+def teks_kasus(folder: Path) -> str | None:
+    """PDF mutasi disimpan sebagai teks hasil sensor, bukan file aslinya."""
+    f = folder / "teks_sensor.txt"
+    return f.read_text(encoding="utf-8") if f.exists() else None
+
+
 def gambar_kasus(folder: Path) -> list[tuple[bytes, str]]:
     mime = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "pdf": "application/pdf"}
     return [(p.read_bytes(), mime[p.suffix[1:]]) for p in sorted(folder.glob("gambar_*"))]
@@ -127,7 +133,7 @@ async def main(models: list[str], folder_data: Path):
             else:
                 try:
                     hasil = await mutasi.ekstrak_mutasi(client, model.removeprefix("google_genai:"), referensi,
-                                                        gambar_kasus(k["folder"]))
+                                                        gambar_kasus(k["folder"]), teks_kasus(k["folder"]))
                 except Exception as e:
                     print(f"  ⚠️ {k['nama']}: error {type(e).__name__}, dilewati")
                     continue

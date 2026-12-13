@@ -39,6 +39,8 @@ import asisten
 import dokumen
 import keuangan
 import mutasi
+import sensor
+from pdfminer.pdfdocument import PDFPasswordIncorrect
 
 load_dotenv(override=True)
 TOKEN = os.environ["BOT_TOKEN"]
@@ -598,7 +600,7 @@ async def terima_pdf(message: Message, state: FSMContext):
     if (message.document.file_size or 0) > 20 * 1024 * 1024:
         await message.answer("File-nya lebih dari 20 MB, bot Telegram nggak bisa unduh. Coba kecilin dulu ya.")
         return
-    await state.update_data(pdf_id=message.document.file_id, pdf_caption=message.caption)
+    await state.update_data(pdf_id=message.document.file_id, pdf_caption=message.caption, pdf_pesan=message.message_id)
     builder = InlineKeyboardBuilder()
     builder.button(text="📚 Tugas kuliah", callback_data=PdfCB(jenis="tugas"))
     builder.button(text="🏦 Mutasi bank", callback_data=PdfCB(jenis="mutasi"))
@@ -618,10 +620,49 @@ async def pilih_jenis_pdf(callback: CallbackQuery, callback_data: PdfCB, state: 
         berkas = await callback.bot.download(data["pdf_id"])
         await proses_dokumen(callback.message, state, pdf=berkas.read(), teks=data.get("pdf_caption"))
     else:
-        await callback.message.edit_text("🏦 Bentar, aku baca dulu mutasinya...")
-        berkas = await callback.bot.download(data["pdf_id"])
-        await proses_mutasi(callback.message, state, pool, [(berkas.read(), "application/pdf")], "pdf",
-                            data.get("pdf_caption"))
+        await proses_pdf_mutasi(callback, state, pool, data)
+
+
+async def proses_pdf_mutasi(callback: CallbackQuery, state: FSMContext, pool: asyncpg.Pool, data: dict) -> None:
+    """PDF mutasi disensor di laptop dulu. Yang dikirim ke Gemini hanya teks tanpa data diri."""
+    await callback.message.edit_text("🔒 Bentar, aku sensor dulu data dirimu di PDF-nya...")
+    berkas = await callback.bot.download(data["pdf_id"])
+    try:
+        hasil = await asyncio.to_thread(sensor.sensor_pdf, berkas.read())
+    except PDFPasswordIncorrect:
+        await callback.message.edit_text(
+            "🔐 PDF-nya dikunci password, jadi belum bisa aku baca. Kirim versi tanpa password ya "
+            "(buka PDF-nya → Print → Save as PDF).")
+        return
+    except Exception:
+        logging.exception("Gagal menyensor PDF")
+        await callback.message.edit_text("Maaf, PDF-nya nggak bisa aku buka. Coba kirim ulang ya.")
+        return
+    if not hasil.aman:
+        alasan = "\n".join(f"• {p}" for p in hasil.peringatan)
+        await callback.message.edit_text(
+            f"⛔ Belum aku kirim ke AI, masih ada yang mirip data diri:\n{alasan}\n\n"
+            "Cek di laptop dengan:\nuv run python -m sensor nama-file.pdf --buangan")
+        return
+
+    await callback.message.edit_text(
+        f"🔒 Data diri sudah disensor. Bentar, aku baca {hasil.jumlah_transaksi} transaksinya...")
+    bacaan = await proses_mutasi(callback.message, state, pool, [], "pdf", data.get("pdf_caption"),
+                                 teks_sensor=hasil.teks)
+    if bacaan is None:
+        return
+    status = ["🔒 Data diri disensor sebelum dikirim ke AI"]
+    try:
+        await callback.bot.delete_message(callback.message.chat.id, data["pdf_pesan"])
+        status.append("🗑 PDF aslinya sudah aku hapus dari chat")
+    except Exception:  # pesan lebih dari 48 jam tidak bisa dihapus bot
+        status.append("PDF aslinya nggak bisa aku hapus, hapus manual ya")
+    if len(bacaan.baris) != hasil.jumlah_transaksi:
+        status.append(f"⚠️ AI baca {len(bacaan.baris)} transaksi, padahal di PDF ada {hasil.jumlah_transaksi}. "
+                      "Cek lagi ringkasannya sebelum disimpan")
+    for p in hasil.saldo_putus:
+        status.append(f"⚠️ {p}, mungkin ada transaksi yang kelewat")
+    await callback.message.edit_text("\n".join(status))
 
 
 # ---------- mutasi dari screenshot / PDF ----------
@@ -657,26 +698,27 @@ async def unduh_foto(message: Message) -> tuple[bytes, str]:
 
 async def proses_mutasi(
     message: Message, state: FSMContext, pool: asyncpg.Pool, gambar: list[tuple[bytes, str]], sumber: str,
-    caption: str | None = None,
-) -> None:
+    caption: str | None = None, teks_sensor: str | None = None,
+) -> mutasi.HasilMutasi | None:
+    """Mengembalikan hasil bacaan, None kalau gagal."""
     await message.bot.send_chat_action(message.chat.id, "typing")
     referensi = await keuangan.daftar_referensi(pool)
     try:
-        hasil = await mutasi.ekstrak_mutasi(gemini, MUTASI_MODEL, referensi, gambar)
+        hasil = await mutasi.ekstrak_mutasi(gemini, MUTASI_MODEL, referensi, gambar, teks_sensor)
     except Exception:
         logging.exception("Gagal membaca mutasi")
         await message.answer("Maaf, aku gagal baca mutasinya. Coba kirim ulang bentar lagi ya.")
-        return
+        return None
 
     try:  # disimpan sebelum caption mengubah akun, supaya eval tahu apa yang benar-benar terbaca model
-        folder = mutasi.simpan_kasus(gambar, hasil, MUTASI_MODEL, caption)
+        folder = mutasi.simpan_kasus(gambar, hasil, MUTASI_MODEL, caption, teks_sensor)
     except OSError:
         logging.exception("Gagal menyimpan data eval")
         folder = None
 
     if not hasil.ini_mutasi or not hasil.baris:
         await message.answer("Hmm, aku nggak nemu daftar transaksi di sini. Pastikan yang dikirim riwayat transaksi ya.")
-        return
+        return None
     # caption seperti "seabank" lebih bisa dipercaya daripada tebakan model
     akun_caption = next(
         (a for a, sebutan in asisten.SEBUTAN_AKUN.items() if any(s in (caption or "").lower() for s in sebutan)),
@@ -695,8 +737,9 @@ async def proses_mutasi(
             f"Kebaca {len(hasil.baris)} transaksi, tapi nama akunnya nggak kelihatan. Ini dari akun mana?",
             reply_markup=builder.as_markup(),
         )
-        return
+        return hasil
     await lanjut_mutasi(message, state, pool, hasil, sumber, referensi, folder=folder)
+    return hasil
 
 
 async def lanjut_mutasi(
@@ -777,19 +820,64 @@ async def tanya_baris_berikutnya(
     return True
 
 
-async def minta_catatan(
-    message: Message, state: FSMContext, data: dict, calon: list[mutasi.Calon], idx: int, baru: bool, awalan: str
-) -> None:
-    """Tanya catatan untuk calon[idx]. Jawabannya ditangkap terima_catatan_mutasi."""
-    await state.update_data(mutasi={**data, "calon": [c.ke_dict() for c in calon], "catatan_idx": idx})
+async def kirim_halaman_catatan(
+    message: Message, state: FSMContext, data: dict, calon: list[mutasi.Calon], baru: bool, awalan: str = ""
+) -> bool:
+    """Tanya catatan 10 baris sekaligus. Jawabannya ditangkap terima_catatan_mutasi. False kalau sudah habis."""
+    halaman = mutasi.halaman_catatan(calon)
+    if not halaman:
+        return False
+    await state.update_data(mutasi={**data, "calon": [c.ke_dict() for c in calon], "catatan_halaman": halaman})
     await state.set_state(CatatanMutasi.menunggu)
-    sisa = sum(mutasi.perlu_catatan(c) for c in calon) if data.get("mode_catatan") else 0
+    sisa = sum(mutasi.perlu_catatan(c) for c in calon)
     builder = InlineKeyboardBuilder()
-    builder.button(text="⏭ Lewati", callback_data=MutasiCB(aksi="tanpa_catatan"))
-    if sisa > 1:
-        builder.button(text="⏹ Sisanya tanpa catatan", callback_data=MutasiCB(aksi="stop_catatan"))
-    teks = (f"{awalan}{mutasi.satu_baris(calon[idx])}\n\n📝 Ada catatannya? Misalnya beli apa, di mana, buat apa. "
-            "Ketik aja, atau tekan tombol di bawah.")
+    builder.button(text=f"⏭ Lewati {len(halaman)} ini", callback_data=MutasiCB(aksi="lewati_halaman"))
+    if sisa > len(halaman):
+        builder.button(text="⏹ Cukup, ke ringkasan", callback_data=MutasiCB(aksi="stop_catatan"))
+    builder.adjust(2)
+    teks = awalan + mutasi.format_halaman_catatan(calon, halaman)
+    if baru:
+        await message.answer(teks, reply_markup=builder.as_markup())
+    else:
+        await message.edit_text(teks, reply_markup=builder.as_markup())
+    return True
+
+
+async def tanya_catatan_satu(
+    message: Message, state: FSMContext, data: dict, calon: list[mutasi.Calon], idx: int
+) -> None:
+    """Langsung setelah pilih kategori: tanya catatan untuk baris itu di pesan yang sama."""
+    await state.update_data(mutasi={**data, "calon": [c.ke_dict() for c in calon]})
+    await state.set_state(CatatanMutasi.menunggu)
+    builder = InlineKeyboardBuilder()
+    builder.button(text="⏭ Tanpa catatan", callback_data=MutasiCB(aksi="tanpa_satu"))
+    await message.edit_text(
+        f"✅ {mutasi.satu_baris(calon[idx])}\n\n📝 Catatannya? Misalnya makan apa, di mana, sama siapa. "
+        "Ketik aja, atau tekan tombol di bawah.",
+        reply_markup=builder.as_markup())
+
+
+async def setelah_pilih(
+    message: Message, state: FSMContext, pool: asyncpg.Pool, data: dict, calon: list[mutasi.Calon],
+    referensi: dict, baru: bool,
+) -> None:
+    """Sesudah kategori (dan catatan) satu baris beres: tawarkan samakan baris mirip, lalu lanjut ❓ berikutnya."""
+    info = data.get("satu") or {}
+    data = {**data, "satu": None}
+    mirip = [i for i in info.get("mirip", []) if i < len(calon) and calon[i].status == "perlu_info"]
+    if not mirip:
+        await lanjut_lengkapi(message, state, pool, data, calon, referensi, baru=baru)
+        return
+    c = calon[info["idx"]]
+    data = {**data, "calon": [x.ke_dict() for x in calon], "samakan": {"kode": info["kode"], "baris": mirip}}
+    await state.update_data(mutasi=data)
+    builder = InlineKeyboardBuilder()
+    builder.button(text=f"✅ Samakan {len(mirip)} itu", callback_data=MutasiCB(aksi="samakan"))
+    builder.button(text="Satu-satu aja", callback_data=MutasiCB(aksi="satusatu"))
+    builder.adjust(2)
+    teks = (f"✅ {mutasi.satu_baris(c)}\n\nAda {len(mirip)} transaksi lain "
+            f"{'ke' if c.arah == 'keluar' else 'dari'} {info['siapa']}. "
+            f"Samakan semuanya jadi {mutasi.nama_pilihan(c)}? (catatannya tidak ikut disalin)")
     if baru:
         await message.answer(teks, reply_markup=builder.as_markup())
     else:
@@ -798,33 +886,44 @@ async def minta_catatan(
 
 async def lanjut_lengkapi(
     message: Message, state: FSMContext, pool: asyncpg.Pool, data: dict, calon: list[mutasi.Calon],
-    referensi: dict, baru: bool,
+    referensi: dict, baru: bool, awalan: str = "",
 ) -> None:
-    """Urutan: baris ❓ dulu, lalu (kalau user minta) catatan per baris, lalu ringkasan."""
+    """Urutan: baris ❓ dulu, lalu (kalau user minta) catatan per 10 baris, lalu ringkasan."""
     data = {**data, "calon": [c.ke_dict() for c in calon]}
     await state.update_data(mutasi=data)
     if await tanya_baris_berikutnya(message, calon, referensi, baru=baru, pool=pool):
         return
-    if data.get("mode_catatan"):
-        idx = next((i for i, c in enumerate(calon) if mutasi.perlu_catatan(c)), None)
-        if idx is not None:
-            sisa = sum(mutasi.perlu_catatan(c) for c in calon)
-            await minta_catatan(message, state, data, calon, idx, baru, f"📝 {sisa} lagi\n\n")
-            return
+    if data.get("mode_catatan") and await kirim_halaman_catatan(message, state, data, calon, baru, awalan):
+        return
     await kirim_ringkasan_mutasi(message, pool, data["akun"], data["saldo_akhir"], calon, edit=not baru)
 
 
 @dp.message(CatatanMutasi.menunggu, F.text)
 async def terima_catatan_mutasi(message: Message, state: FSMContext, pool: asyncpg.Pool):
     data = (await state.get_data()).get("mutasi")
-    await state.set_state(None)
     if not data:
+        await state.set_state(None)
         return
     calon = [mutasi.Calon.dari_dict(d) for d in data["calon"]]
-    mutasi.tambah_catatan(calon[data["catatan_idx"]], message.text)
-    await state.update_data(mutasi={**data, "calon": [c.ke_dict() for c in calon]})
     referensi = await keuangan.daftar_referensi(pool)
-    await lanjut_lengkapi(message, state, pool, data, calon, referensi, baru=True)
+    if data.get("satu"):  # catatan untuk baris yang barusan dipilih kategorinya
+        await state.set_state(None)
+        mutasi.tambah_catatan(calon[data["satu"]["idx"]], message.text)
+        await setelah_pilih(message, state, pool, data, calon, referensi, baru=True)
+        return
+    halaman = data.get("catatan_halaman") or []
+    catatan = mutasi.baca_catatan(message.text, len(halaman))
+    if not catatan:
+        await message.answer("Formatnya nomor lalu catatan, misalnya:\n2 cilok depan kampus\n\n"
+                             "Atau tekan ⏭ Lewati di pesan sebelumnya.")
+        return
+    await state.set_state(None)
+    for n, isi in catatan.items():
+        mutasi.tambah_catatan(calon[halaman[n - 1]], isi)
+    for i in halaman:  # yang tidak ditulis dianggap tanpa catatan
+        calon[i].catatan_ditanya = True
+    await lanjut_lengkapi(message, state, pool, data, calon, referensi, baru=True,
+                          awalan=f"✅ {len(catatan)} catatan tersimpan\n\n")
 
 
 @dp.callback_query(MutasiCB.filter())
@@ -866,16 +965,34 @@ async def tombol_mutasi(callback: CallbackQuery, callback_data: MutasiCB, state:
         await callback.answer("Tersimpan!")
         return
 
-    if callback_data.aksi in ("tanpa_catatan", "stop_catatan"):
+    if callback_data.aksi in ("lewati_halaman", "stop_catatan"):
         await state.set_state(None)
-        idx = data.get("catatan_idx")
-        if idx is not None and idx < len(calon):
-            calon[idx].catatan_ditanya = True
-        if callback_data.aksi == "stop_catatan":
+        if callback_data.aksi == "lewati_halaman":
+            for i in data.get("catatan_halaman") or []:
+                if i < len(calon):
+                    calon[i].catatan_ditanya = True
+        else:
             data = {**data, "mode_catatan": False}
+
+    if callback_data.aksi in ("samakan", "satusatu"):
+        samakan = data.get("samakan") or {}
+        if callback_data.aksi == "samakan":
+            for i in samakan.get("baris", []):
+                if i < len(calon) and calon[i].status == "perlu_info":
+                    mutasi.terapkan(calon[i], samakan["kode"], referensi)
+        data = {**data, "samakan": None}
 
     if callback_data.aksi == "catatan":
         data = {**data, "mode_catatan": True}
+
+    if callback_data.aksi == "tanpa_satu":
+        await state.set_state(None)
+        info = data.get("satu")
+        if info and info["idx"] < len(calon):
+            calon[info["idx"]].catatan_ditanya = True
+        await callback.answer()
+        await setelah_pilih(callback.message, state, pool, data, calon, referensi, baru=False)
+        return
 
     if callback_data.aksi == "semua":  # buka daftar kategori lengkap untuk baris ❓ yang sama
         await callback.answer()
@@ -885,13 +1002,17 @@ async def tombol_mutasi(callback: CallbackQuery, callback_data: MutasiCB, state:
     if callback_data.aksi == "pilih":
         idx = next((i for i, c in enumerate(calon) if c.status == "perlu_info"), None)
         if idx is not None:
+            mirip = mutasi.baris_mirip(calon, idx)  # dicari SEBELUM diterapkan, karena terapkan mengubah nama lawan
+            siapa = calon[idx].orang or calon[idx].keterangan
             mutasi.terapkan(calon[idx], callback_data.kode, referensi)
+            data = {**data, "satu": {"idx": idx, "mirip": mirip, "siapa": siapa, "kode": callback_data.kode}}
+            await callback.answer()
             if mutasi.perlu_catatan(calon[idx]):
-                # minta catatan supaya nanti bisa dianalisis (makan apa, di mana, buat apa)
-                await callback.answer()
-                await minta_catatan(callback.message, state, data, calon, idx, False, "✅ ")
-                return
-            calon[idx].catatan_ditanya = True
+                await tanya_catatan_satu(callback.message, state, data, calon, idx)
+            else:
+                calon[idx].catatan_ditanya = True
+                await setelah_pilih(callback.message, state, pool, data, calon, referensi, baru=False)
+            return
 
     await callback.answer()
     await lanjut_lengkapi(callback.message, state, pool, data, calon, referensi, baru=False)

@@ -4,3 +4,4 @@ __pycache__/
 repomix-output.xml
 log_mutasi/
 eval_data/
+*.pdf
