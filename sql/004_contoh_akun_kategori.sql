@@ -1,0 +1,40 @@
+-- Contoh isi awal: akun dan kategori. Ganti sesuai akunmu sendiri. Anggaran sengaja kosong.
+
+insert into akun (nama, jenis) values
+  ('Seabank', 'Bank'),
+  ('Mandiri', 'Bank'),
+  ('Jago', 'Bank'),
+  ('BNI', 'Bank'),
+  ('Dana', 'E-wallet'),
+  ('Cash', 'Tunai');
+
+insert into kategori (nama, tipe, kelompok) values
+  ('Makan', 'Pengeluaran', 'Kebutuhan'),
+  ('Bahan Masak', 'Pengeluaran', 'Kebutuhan'),
+  ('Belanja Harian', 'Pengeluaran', 'Kebutuhan'),
+  ('Transport', 'Pengeluaran', 'Kebutuhan'),
+  ('Kendaraan & Parkir', 'Pengeluaran', 'Kebutuhan'),
+  ('Internet & Pulsa', 'Pengeluaran', 'Kebutuhan'),
+  ('Listrik Kos', 'Pengeluaran', 'Kebutuhan'),
+  ('Kesehatan', 'Pengeluaran', 'Kebutuhan'),
+  ('Kampus', 'Pengeluaran', 'Kebutuhan'),
+  ('Langganan', 'Pengeluaran', 'Kebutuhan'),
+  ('Biaya Bank', 'Pengeluaran', 'Kebutuhan'),
+  ('Jajan', 'Pengeluaran', 'Keinginan'),
+  ('Skincare', 'Pengeluaran', 'Keinginan'),
+  ('Pakaian', 'Pengeluaran', 'Keinginan'),
+  ('Organisasi & Iuran', 'Pengeluaran', 'Keinginan'),
+  ('Hadiah', 'Pengeluaran', 'Keinginan'),
+  ('Hiburan & Liburan', 'Pengeluaran', 'Keinginan'),
+  ('Lain-lain', 'Pengeluaran', 'Lainnya'),
+  ('Tunai Tak Tercatat', 'Pengeluaran', 'Lainnya'),
+  ('Penyesuaian Saldo', 'Pengeluaran', 'Lainnya'),
+  ('UKT', 'Pengeluaran', 'Lainnya'),
+  ('Uang Bulanan', 'Pemasukan', null),
+  ('Uang Tambahan', 'Pemasukan', null),
+  ('Beasiswa', 'Pemasukan', null),
+  ('Ganti Uang', 'Pemasukan', null),
+  ('Bunga & Cashback', 'Pemasukan', null),
+  ('Pemberian', 'Pemasukan', null),
+  ('Dana UKT', 'Pemasukan', null),
+  ('Lain-lain', 'Pemasukan', null);
