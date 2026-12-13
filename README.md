@@ -31,6 +31,7 @@ The LLM only reads (a chat message, a screenshot, a statement) and fills a stric
 | **Correction memory** | Each category I pick is remembered per shop ("access by kai" → Transport). Next import, it is filled in automatically and marked 🧠. It is only used when all my past choices agree, and multipurpose shops (marketplaces, minimarkets, e-wallets) need 3 consistent choices first. Transfers to people are never remembered. |
 | **Fix mistakes by chatting** | "the teras21 one on the 28th should be Makan": the agent searches, shows the transaction, asks to confirm, updates it, and the memory learns from the correction. |
 | **Balance and monthly summary** | Read-only tools, sent to the chat as-is so the model cannot rewrite the numbers. |
+| **Ask anything: `/analisis`** (K-6) | "which categories went over budget in September?" The agent writes SQL, the database runs it, and every number in the answer comes from a query, never from the model's own arithmetic. The SQL is attached under the answer in a collapsible block, so any number can be checked. |
 
 ### Tasks
 
@@ -45,6 +46,19 @@ The LLM only reads (a chat message, a screenshot, a statement) and fills a stric
 ## Evaluation
 
 Run from the project folder. Every eval separates **infrastructure errors** (timeouts, quota) from **wrong answers**, so a model is not punished for a rate limit.
+
+### Analysis agent: `uv run python -m eval.eval_analisis [model ...]`
+
+16 questions (`eval/kasus_analisis.jsonl`): totals, comparisons, over-budget categories, who still owes me, averages, percentages, a month with no data, and a request to delete data. The expected answer is computed **at eval time** from a reference SQL query, so the eval stays correct as data grows. Every number and name in the reference result must appear in the answer.
+
+| Model | Correct | Queries per question | Failed queries | Median latency |
+|---|---|---|---|---|
+| Gemini 3.1 Flash-Lite | **16/16** | 0.9 | 0 | 3.9 s |
+| Gemini 3.8 Flash | 6/6 answered | 2.2 | 0 | 93 s, 10 rate-limited |
+
+The first Flash-Lite run scored 10/16. Four failures came from my prompt: it described two bookkeeping categories as "corrections", and the model started excluding them from every total. One question was ambiguous (largest *transaction* vs largest *category*). After fixing both, it scored 16/16. The prompt also says that "Transport" and "Kendaraan & Parkir" are separate categories, which is what makes the transport question pass.
+
+**The database is the guard, not the prompt.** Each query runs in a `READ ONLY` transaction as a role (`analis`) that can only `SELECT` from three views, with a 5-second timeout. Tested directly: `DELETE`, `UPDATE`, `CREATE`, two statements in one call, reading the task or checkpoint tables, and `pg_sleep` are all rejected by Postgres. `SET ROLE` back to the login role is possible in Postgres, but permissions are checked before a query runs, so it cannot be used to read other tables in one statement. The code also only accepts a single `SELECT`/`WITH` and rejects `SET ROLE` and `set_config`.
 
 ### Chat agent: `uv run python -m eval.eval_chat [model ...]`
 
@@ -101,6 +115,7 @@ The agent tries `gemini-3.1-flash-lite`, then a Groq model (optional), then `gem
 | `main.py` | Telegram handlers, import review flow, PDF and announcement intake, reminder worker |
 | `asisten.py` | LangGraph agent: tools, confirmation node, account guard, model fallback |
 | `keuangan.py` | Ledger queries: record, balance, monthly summary, search, category correction |
+| `analisis.py` | Analysis agent: SQL tool, read-only execution as the `analis` role, answer with the queries used |
 | `mutasi.py` | Statement reading schema, type rules, duplicate and transfer matching, correction memory |
 | `sensor.py` | Local PDF censoring and balance-based direction labels |
 | `dokumen.py` | Structured extraction of assignment details |
@@ -116,7 +131,7 @@ Requires Python 3.12+, [uv](https://docs.astral.sh/uv/) and PostgreSQL (I use Su
 uv sync
 cp .env.example .env          # then fill in the values
 psql "$DATABASE_URL" -f sql/001_tugas.sql -f sql/002_keuangan.sql \
-     -f sql/003_memori_kategori.sql -f sql/004_contoh_akun_kategori.sql
+     -f sql/003_memori_kategori.sql -f sql/004_contoh_akun_kategori.sql -f sql/005_analisis.sql
 uv run main.py
 ```
 
@@ -145,4 +160,5 @@ uv run python -m sensor path/to/statement.pdf --buangan
 - **Small eval sets.** 30 chat cases and one month of statements, each model run once. The import eval grows with every month I import.
 - **The model never guessed a category on statements.** The prompt tells it not to guess, so every shop it hadn't seen became a question. Letting it guess with a confidence score, measured with the same eval, is the next experiment.
 - **Screenshots are not censored automatically.** Only PDFs are. For screenshots I crop to the transaction list.
-- **Next:** an analysis agent with read-only SQL tools (K-6), then a one-way sync to Google Sheets and deployment (K-7).
+- **`/analisis` is a separate command.** Ordinary chat doesn't route analysis questions to it yet.
+- **Next:** a one-way sync to Google Sheets, deployment, and a public demo bot with fake data (K-7).

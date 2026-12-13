@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import html
 import logging
 import math
 import os
@@ -11,7 +12,7 @@ from typing import Literal
 import asyncpg
 import httpx
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import (
     BotCommand,
@@ -35,6 +36,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 from langfuse.langchain import CallbackHandler
 
+import analisis
 import asisten
 import dokumen
 import keuangan
@@ -159,6 +161,10 @@ class PdfCB(CallbackData, prefix="pdf"):
 class MutasiCB(CallbackData, prefix="mts"):
     aksi: str  # simpan | batal | lengkapi | pilih
     kode: str = ""
+
+
+class AnalisisCB(CallbackData, prefix="anl"):
+    i: int
 
 
 class AkunCB(CallbackData, prefix="akn"):
@@ -508,6 +514,63 @@ async def kirim_hasil(message: Message, hasil: dict, pool: asyncpg.Pool) -> None
     if tool_dipanggil(hasil, "tampilkan_daftar_tugas"):
         teks, keyboard = await tampilan_tugas(pool)
         await message.answer(teks, reply_markup=keyboard)
+
+
+CONTOH_ANALISIS = [
+    "Kategori mana yang paling sering lewat anggaran?",
+    "Bandingin total pengeluaran per bulan",
+    "Siapa aja yang masih punya utang ke aku?",
+]
+
+
+def format_analisis(hasil: analisis.HasilAnalisis) -> str:
+    teks = html.escape(hasil.jawaban)
+    if hasil.kueri_dipakai:
+        sql = "\n\n".join(hasil.kueri_dipakai)
+        if len(sql) > 2500:
+            sql = sql[:2500] + "\n..."
+        judul = f"🔎 Dihitung dengan {len(hasil.kueri_dipakai)} kueri SQL"
+        if hasil.kueri_error:
+            judul += f" ({hasil.kueri_error} kueri lain error lalu diperbaiki)"
+        teks += f"\n\n<blockquote expandable>{judul}\n<code>{html.escape(sql)}</code></blockquote>"
+    return teks
+
+
+async def jawab_analisis(message: Message, pertanyaan: str, analis: analisis.Analis) -> None:
+    await message.bot.send_chat_action(message.chat.id, "typing")
+    mulai = time.perf_counter()
+    try:
+        hasil = await analis.tanya(pertanyaan, config_untuk(message.chat.id))
+    except Exception:
+        logging.exception("Analisis gagal")
+        await message.answer("Maaf, analisisnya lagi error. Coba lagi bentar ya.")
+        return
+    logging.info("Analisis selesai dalam %.1f detik, %d kueri", time.perf_counter() - mulai, len(hasil.kueri))
+    await message.answer(format_analisis(hasil), parse_mode="HTML")
+
+
+@dp.message(Command("analisis"))
+async def perintah_analisis(message: Message, command: CommandObject, analis: analisis.Analis):
+    pertanyaan = (command.args or "").strip()
+    if pertanyaan:
+        await jawab_analisis(message, pertanyaan, analis)
+        return
+    builder = InlineKeyboardBuilder()
+    for i, contoh in enumerate(CONTOH_ANALISIS):
+        builder.button(text=contoh, callback_data=AnalisisCB(i=i))
+    builder.adjust(1)
+    await message.answer(
+        "Tanya apa aja soal keuanganmu, tulis setelah /analisis. Contoh:\n"
+        "/analisis berapa total jajan bulan agustus?\n\nAtau pilih salah satu:",
+        reply_markup=builder.as_markup())
+
+
+@dp.callback_query(AnalisisCB.filter())
+async def contoh_analisis(callback: CallbackQuery, callback_data: AnalisisCB, analis: analisis.Analis):
+    await callback.answer()
+    pertanyaan = CONTOH_ANALISIS[callback_data.i]
+    await callback.message.answer(f"❓ {pertanyaan}")
+    await jawab_analisis(callback.message, pertanyaan, analis)
 
 
 @dp.message(Command("tugas"))
@@ -1191,10 +1254,12 @@ async def main():
 
     dp["pool"] = pool
     dp["agen"] = asisten.buat_asisten(pool, checkpointer)
+    dp["analis"] = analisis.Analis(pool)
     bot = Bot(TOKEN)
     await bot.set_my_commands([
         BotCommand(command="tugas", description="Lihat daftar tugas"),
         BotCommand(command="riwayat", description="Lihat riwayat penjelasan"),
+        BotCommand(command="analisis", description="Tanya soal keuanganmu"),
     ])
     worker = asyncio.create_task(worker_reminder(bot, pool))
     try:

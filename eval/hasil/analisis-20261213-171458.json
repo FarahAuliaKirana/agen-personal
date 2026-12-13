@@ -1,0 +1,22 @@
+[
+  {
+    "model": "google_genai:gemini-3.1-flash-lite",
+    "kasus": 16,
+    "benar": 10,
+    "dinilai": 16,
+    "error_infra": 0,
+    "rata_kueri": 1.06,
+    "kueri_error": 0,
+    "median_detik": 5.6
+  },
+  {
+    "model": "google_genai:gemini-3.8-flash",
+    "kasus": 16,
+    "benar": 6,
+    "dinilai": 6,
+    "error_infra": 10,
+    "rata_kueri": 2.17,
+    "kueri_error": 0,
+    "median_detik": 92.7
+  }
+]

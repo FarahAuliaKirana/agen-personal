@@ -243,7 +243,7 @@ class PemilihModel:
         self.models = models  # pasangan (nama, model yang sudah bind_tools)
         self.istirahat_sampai: dict[str, datetime] = {}
 
-    async def ainvoke(self, pesan):
+    async def ainvoke(self, pesan, config=None):
         sekarang = datetime.now(WIB)
         siap = [(n, m) for n, m in self.models if self.istirahat_sampai.get(n, sekarang) <= sekarang]
         if not siap:  # semua lagi istirahat: coba yang paling cepat selesai istirahatnya
@@ -252,7 +252,7 @@ class PemilihModel:
         error_terakhir = None
         for nama, model in siap:
             try:
-                return await model.ainvoke(pesan)
+                return await model.ainvoke(pesan, config)
             except Exception as e:
                 error_terakhir = e
                 teks = str(e)
