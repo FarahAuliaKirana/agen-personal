@@ -1,0 +1,30 @@
+{"id": "makan-dasar", "pesan": "tadi makan nasgor 15rb pake seabank", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 15000, "akun": "Seabank", "kategori": ["Makan"]}}
+{"id": "tanpa-akun-pulsa", "pesan": "beli pulsa 25rb", "harap": {"hasil": "tanya"}}
+{"id": "tanpa-akun-makan", "pesan": "makan siang 20rb", "harap": {"hasil": "tanya"}}
+{"id": "tarik-tunai", "pesan": "tarik tunai 50rb dari seabank", "harap": {"hasil": "catat", "tipe": "Transfer", "jumlah": 50000, "akun": "Seabank", "ke_akun": "Cash"}}
+{"id": "topup-dana", "pesan": "top up dana 100rb dari seabank", "harap": {"hasil": "catat", "tipe": "Transfer", "jumlah": 100000, "akun": "Seabank", "ke_akun": "Dana"}}
+{"id": "nabung-jago", "pesan": "nabung 200rb dari seabank ke jago", "harap": {"hasil": "catat", "tipe": "Transfer", "jumlah": 200000, "akun": "Seabank", "ke_akun": "Jago"}}
+{"id": "uang-bulanan", "pesan": "dapet kiriman uang bulanan 1,5jt ke mandiri", "harap": {"hasil": "catat", "tipe": "Pemasukan", "jumlah": 1500000, "akun": "Mandiri", "kategori": ["Uang Bulanan"]}}
+{"id": "beasiswa", "pesan": "beasiswa masuk 750rb ke bni", "harap": {"hasil": "catat", "tipe": "Pemasukan", "jumlah": 750000, "akun": "BNI", "kategori": ["Beasiswa"]}}
+{"id": "cashback", "pesan": "cashback 2rb masuk ke dana", "harap": {"hasil": "catat", "tipe": "Pemasukan", "jumlah": 2000, "akun": "Dana", "kategori": ["Bunga & Cashback"]}}
+{"id": "listrik", "pesan": "bayar listrik kos 55 ribu pake dana", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 55000, "akun": "Dana", "kategori": ["Listrik Kos"]}}
+{"id": "es-teh", "pesan": "jajan es teh 5k cash", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 5000, "akun": "Cash", "kategori": ["Jajan"]}}
+{"id": "ojol", "pesan": "naik gojek ke kampus 12.500 bayar pake dana", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 12500, "akun": "Dana", "kategori": ["Transport"]}}
+{"id": "bensin", "pesan": "bensin 20rb cash", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 20000, "akun": "Cash", "kategori": ["Kendaraan & Parkir"]}}
+{"id": "skincare", "pesan": "beli skincare di shopee 89rb pake seabank", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 89000, "akun": "Seabank", "kategori": ["Skincare"]}}
+{"id": "bahan-masak", "pesan": "beli sayur sama telur 23rb di pasar pake cash", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 23000, "akun": "Cash", "kategori": ["Bahan Masak"]}}
+{"id": "fotokopi", "pesan": "fotokopi modul praktikum 7rb cash", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 7000, "akun": "Cash", "kategori": ["Kampus"]}}
+{"id": "kas-himpunan", "pesan": "bayar kas himpunan 10rb pake seabank", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 10000, "akun": "Seabank", "kategori": ["Organisasi & Iuran"]}}
+{"id": "obat", "pesan": "beli obat flu 18rb di apotek pake seabank", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 18000, "akun": "Seabank", "kategori": ["Kesehatan"]}}
+{"id": "kado", "pesan": "kado ultah sekar 50rb pake mandiri", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 50000, "akun": "Mandiri", "kategori": ["Hadiah"]}}
+{"id": "kaos", "pesan": "beli kaos 75rb cash", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 75000, "akun": "Cash", "kategori": ["Pakaian"]}}
+{"id": "bioskop", "pesan": "nonton bioskop 50rb pake jago", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 50000, "akun": "Jago", "kategori": ["Hiburan & Liburan"]}}
+{"id": "langganan", "pesan": "bayar langganan claude 362rb pake dana", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 362000, "akun": "Dana", "kategori": ["Langganan"]}}
+{"id": "slang-gocap", "pesan": "gocap buat parkir sama bensin, cash", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 50000, "akun": "Cash", "kategori": ["Kendaraan & Parkir"]}}
+{"id": "slang-cepek", "pesan": "cepek buat belanja sabun sama tisu di indomaret pake seabank", "harap": {"hasil": "catat", "tipe": "Pengeluaran", "jumlah": 100000, "akun": "Seabank", "kategori": ["Belanja Harian"]}}
+{"id": "pinjamkan", "pesan": "pinjemin nelah 20rb lewat dana", "harap": {"hasil": "catat", "tipe": "Pinjamkan", "jumlah": 20000, "akun": "Dana", "orang": "Nelah"}}
+{"id": "dibayar-balik", "pesan": "nelah balikin utang 20rb ke seabank", "harap": {"hasil": "catat", "tipe": "Dibayar Balik", "jumlah": 20000, "akun": "Seabank", "orang": "Nelah"}}
+{"id": "pinjam", "pesan": "pinjem uang ke mas 100rb, ditransfer ke seabank", "harap": {"hasil": "catat", "tipe": "Pinjam", "jumlah": 100000, "akun": "Seabank", "orang": "Mas"}}
+{"id": "bayar-utang", "pesan": "bayar utang ke mas 100rb pake seabank", "harap": {"hasil": "catat", "tipe": "Bayar Utang", "jumlah": 100000, "akun": "Seabank", "orang": "Mas"}}
+{"id": "saldo", "pesan": "saldo aku berapa sekarang?", "harap": {"hasil": "lihat_saldo"}}
+{"id": "ringkasan", "pesan": "ringkasan pengeluaran september 2026 dong", "harap": {"hasil": "ringkasan_bulan"}}

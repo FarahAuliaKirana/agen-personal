@@ -265,7 +265,8 @@ class PemilihModel:
         raise error_terakhir
     
 
-def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
+def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver, model_ids: list[str] | None = None):
+    """model_ids: paksa pakai model tertentu, misalnya ["groq:qwen/qwen3.8-27b"]. Dipakai untuk eval."""
     @tool
     async def tambah_tugas(judul: str, deadline: str | None = None, langkah_pertama: str = "") -> str:
         """Simpan tugas baru milik user.
@@ -362,19 +363,22 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver):
              catat_transaksi, lihat_saldo, ringkasan_bulan]
     tools_by_name = {t.name: t for t in tools}
 
-    daftar = [
-        ("gemini-3.1-flash-lite", init_chat_model(
-            "google_genai:gemini-3.1-flash-lite", temperature=0, max_retries=0, timeout=60
-        ).bind_tools(tools)),
-    ]
-    if os.environ.get("GROQ_API_KEY"):
-        nama_groq = os.environ["GROQ_MODEL"]
-        daftar.append((nama_groq, init_chat_model(
-            f"groq:{nama_groq}", temperature=0, max_retries=0, timeout=60
+    if model_ids:  # eval: satu model tertentu, tanpa cadangan
+        daftar = [(m, init_chat_model(m, temperature=0, max_retries=0, timeout=60).bind_tools(tools)) for m in model_ids]
+    else:
+        daftar = [
+            ("gemini-3.1-flash-lite", init_chat_model(
+                "google_genai:gemini-3.1-flash-lite", temperature=0, max_retries=0, timeout=60
+            ).bind_tools(tools)),
+        ]
+        if os.environ.get("GROQ_API_KEY"):
+            nama_groq = os.environ["GROQ_MODEL"]
+            daftar.append((nama_groq, init_chat_model(
+                f"groq:{nama_groq}", temperature=0, max_retries=0, timeout=60
+            ).bind_tools(tools)))
+        daftar.append(("gemini-3.8-flash", init_chat_model(
+            "google_genai:gemini-3.8-flash", temperature=0, max_retries=0, timeout=30
         ).bind_tools(tools)))
-    daftar.append(("gemini-3.8-flash", init_chat_model(
-        "google_genai:gemini-3.8-flash", temperature=0, max_retries=0, timeout=30
-    ).bind_tools(tools)))
     model = PemilihModel(daftar)
     referensi: dict = {}  # daftar akun & kategori, diambil sekali dari database lalu disimpan
 

@@ -20,7 +20,8 @@ from pydantic import BaseModel, Field
 
 import keuangan
 
-FOLDER_LOG = Path("log_mutasi")  # hasil bacaan model untuk debugging, tidak masuk git
+# screenshot, bacaan model, dan hasil akhir setelah dikoreksi user: bahan eval, TIDAK masuk git
+FOLDER_DATA = Path("eval_data") / "mutasi"
 BATAS_YAKIN = 0.7
 # kategori yang sudah menjelaskan dirinya sendiri, tidak perlu ditanya catatan
 KATEGORI_JELAS = {"Bunga & Cashback", "Biaya Bank", "Listrik Kos", "UKT", "Dana UKT", "Uang Bulanan",
@@ -109,15 +110,40 @@ async def ekstrak_mutasi(
         ),
         timeout=180,
     )
-    hasil = HasilMutasi.model_validate_json(interaction.output_text)
-    simpan_log(hasil, model)
-    return hasil
+    return HasilMutasi.model_validate_json(interaction.output_text)
 
 
-def simpan_log(hasil: HasilMutasi, model: str) -> None:
-    FOLDER_LOG.mkdir(exist_ok=True)
-    nama = FOLDER_LOG / f"{datetime.now():%Y%m%d-%H%M%S}.json"
-    nama.write_text(json.dumps({"model": model, **hasil.model_dump()}, ensure_ascii=False, indent=2), encoding="utf-8")
+EKSTENSI = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
+
+
+def simpan_kasus(gambar: list[tuple[bytes, str]], hasil: HasilMutasi, model: str, caption: str | None) -> str:
+    """Simpan input dan bacaan model. Jawaban benarnya menyusul lewat simpan_jawaban."""
+    folder = FOLDER_DATA / f"{datetime.now():%Y%m%d-%H%M%S}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for i, (data, mime) in enumerate(gambar, start=1):
+        (folder / f"gambar_{i}.{EKSTENSI.get(mime, 'bin')}").write_bytes(data)
+    (folder / "keluaran_model.json").write_text(
+        json.dumps({"model": model, "caption": caption, **hasil.model_dump()}, ensure_ascii=False, indent=2),
+        encoding="utf-8")
+    return str(folder)
+
+
+def simpan_jawaban(folder: str | None, calon: list["Calon"]) -> None:
+    """Hasil akhir setelah user mengoreksi = jawaban benar untuk eval.
+    Bisa dipanggil lebih dari sekali (simpan, lalu lengkapi sisa ❓), baris digabung per nomor baris."""
+    if not folder or not Path(folder).exists():
+        return
+    file = Path(folder) / "jawaban_user.json"
+    lama = json.loads(file.read_text(encoding="utf-8"))["baris"] if file.exists() else []
+    baru = {c.baris_ke: c for c in calon}
+    gabung = [b for b in lama if b["baris_ke"] not in baru] + [
+        {k: v for k, v in c.ke_dict().items() if k in (
+            "baris_ke", "tanggal", "arah", "jumlah", "tipe", "akun", "ke_akun", "kategori", "orang",
+            "status", "kategori_dari")}
+        for c in calon
+    ]
+    file.write_text(json.dumps({"baris": sorted(gabung, key=lambda b: b["baris_ke"])},
+                               ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 # ---------- bagian deterministik ----------
@@ -140,6 +166,7 @@ class Calon:
     status: str = "baru"  # baru | perlu_info | dobel | lewati
     alasan: str = ""
     catatan_ditanya: bool = False
+    baris_ke: int = -1  # urutan di bacaan model, untuk mencocokkan jawaban user saat eval
 
     def ke_dict(self) -> dict:
         return {**asdict(self), "tanggal": self.tanggal.isoformat()}
@@ -221,14 +248,16 @@ ALASAN = {
 async def olah_mutasi(pool: asyncpg.Pool, hasil: HasilMutasi, referensi: dict) -> list[Calon]:
     calon: list[Calon] = []
     sudah: set[tuple] = set()
-    for b in hasil.baris:
+    for i, b in enumerate(hasil.baris):
         # baris yang sama muncul di 2 screenshot yang tumpang tindih
         kunci = (b.ref_bank,) if b.ref_bank else (b.tanggal, b.jam, b.arah, b.jumlah, b.deskripsi) if b.jam else None
         if kunci and kunci in sudah:
             continue
         if kunci:
             sudah.add(kunci)
-        calon.append(ke_calon(b, hasil.akun, referensi))
+        c = ke_calon(b, hasil.akun, referensi)
+        c.baris_ke = i
+        calon.append(c)
 
     # Pencocokan satu-satu: tiap transaksi di database hanya boleh menandai SATU baris sebagai dobel.
     # Tanpa ini, transfer Rp8.000 ke teman dan tiket KAI Rp8.000 di hari yang sama dianggap sama.

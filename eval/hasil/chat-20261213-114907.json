@@ -1,0 +1,868 @@
+[
+  {
+    "model": "groq:qwen/qwen3.8-27b",
+    "benar_semua": "18/30",
+    "aksi_tepat": "24/30",
+    "tipe": "19/20",
+    "jumlah": "20/20",
+    "akun": "20/20",
+    "ke_akun": "1/1",
+    "kategori": "11/15",
+    "orang": "2/4",
+    "error": 2,
+    "median_detik": 0.8,
+    "kasus": [
+      {
+        "id": "makan-dasar",
+        "pesan": "tadi makan nasgor 15rb pake seabank",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 15000,
+          "akun": "Seabank",
+          "kategori": [
+            "Makan"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Seabank",
+            "jumlah": 15000,
+            "kategori": null,
+            "keterangan": "makan nasgor",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 2.3815224999998463,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "tanpa-akun-pulsa",
+        "pesan": "beli pulsa 25rb",
+        "harap": {
+          "hasil": "tanya"
+        },
+        "keluaran": {
+          "hasil": "tanya",
+          "teks": "Pulsa 25rb dari akun mana?",
+          "detik": 0.4529091000003973,
+          "dicegat": false,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "tanpa-akun-makan",
+        "pesan": "makan siang 20rb",
+        "harap": {
+          "hasil": "tanya"
+        },
+        "keluaran": {
+          "hasil": "tanya",
+          "teks": "Makan siang 20rb dari akun mana?",
+          "detik": 0.8209186999993108,
+          "dicegat": false,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "tarik-tunai",
+        "pesan": "tarik tunai 50rb dari seabank",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Transfer",
+          "jumlah": 50000,
+          "akun": "Seabank",
+          "ke_akun": "Cash"
+        },
+        "keluaran": {
+          "hasil": "tanya",
+          "teks": "Tarik tunai dari Seabank ke mana? Cash atau akun lain?",
+          "detik": 0.5757759000007354,
+          "dicegat": false,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "topup-dana",
+        "pesan": "top up dana 100rb dari seabank",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Transfer",
+          "jumlah": 100000,
+          "akun": "Seabank",
+          "ke_akun": "Dana"
+        },
+        "keluaran": {
+          "hasil": "tanya",
+          "teks": "Top up Dana 100rb dari Seabank, dari akun mana?",
+          "detik": 0.8370423999986087,
+          "dicegat": false,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "nabung-jago",
+        "pesan": "nabung 200rb dari seabank ke jago",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Transfer",
+          "jumlah": 200000,
+          "akun": "Seabank",
+          "ke_akun": "Jago"
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Seabank",
+            "jumlah": 200000,
+            "ke_akun": "Jago",
+            "keterangan": "nabung",
+            "tipe": "Transfer"
+          },
+          "detik": 0.6112385999986145,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "ke_akun": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "uang-bulanan",
+        "pesan": "dapet kiriman uang bulanan 1,5jt ke mandiri",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pemasukan",
+          "jumlah": 1500000,
+          "akun": "Mandiri",
+          "kategori": [
+            "Uang Bulanan"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Mandiri",
+            "jumlah": 1500000,
+            "kategori": "Uang Bulanan",
+            "keterangan": "kiriman uang bulanan",
+            "tipe": "Pemasukan"
+          },
+          "detik": 0.9392518999993626,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "beasiswa",
+        "pesan": "beasiswa masuk 750rb ke bni",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pemasukan",
+          "jumlah": 750000,
+          "akun": "BNI",
+          "kategori": [
+            "Beasiswa"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "BNI",
+            "jumlah": 750000,
+            "tipe": "Pemasukan"
+          },
+          "detik": 0.6161255000006349,
+          "percobaan": 2
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "cashback",
+        "pesan": "cashback 2rb masuk ke dana",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pemasukan",
+          "jumlah": 2000,
+          "akun": "Dana",
+          "kategori": [
+            "Bunga & Cashback"
+          ]
+        },
+        "keluaran": {
+          "hasil": "error",
+          "detik": 0.7096676000001025,
+          "percobaan": 2
+        },
+        "skor": {
+          "hasil": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "listrik",
+        "pesan": "bayar listrik kos 55 ribu pake dana",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 55000,
+          "akun": "Dana",
+          "kategori": [
+            "Listrik Kos"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Dana",
+            "jumlah": 55000,
+            "kategori": "Listrik Kos",
+            "keterangan": "bayar listrik kos",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 0.7546961000007286,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "es-teh",
+        "pesan": "jajan es teh 5k cash",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 5000,
+          "akun": "Cash",
+          "kategori": [
+            "Jajan"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Cash",
+            "jumlah": 5000,
+            "kategori": "Jajan",
+            "keterangan": "es teh",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 0.7338368999990053,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "ojol",
+        "pesan": "naik gojek ke kampus 12.500 bayar pake dana",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 12500,
+          "akun": "Dana",
+          "kategori": [
+            "Transport"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Dana",
+            "jumlah": 12500,
+            "kategori": "Transport",
+            "keterangan": "Gojek ke kampus",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 0.742133499999909,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "bensin",
+        "pesan": "bensin 20rb cash",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 20000,
+          "akun": "Cash",
+          "kategori": [
+            "Kendaraan & Parkir"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Cash",
+            "jumlah": 20000,
+            "kategori": "Transport",
+            "keterangan": "bensin",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 1.2947233999984746,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "skincare",
+        "pesan": "beli skincare di shopee 89rb pake seabank",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 89000,
+          "akun": "Seabank",
+          "kategori": [
+            "Skincare"
+          ]
+        },
+        "keluaran": {
+          "hasil": "tanya",
+          "teks": "89rb itu 89.000 ya?",
+          "detik": 0.4616526999998314,
+          "dicegat": false,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "bahan-masak",
+        "pesan": "beli sayur sama telur 23rb di pasar pake cash",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 23000,
+          "akun": "Cash",
+          "kategori": [
+            "Bahan Masak"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Cash",
+            "jumlah": 23000,
+            "kategori": "Belanja Harian",
+            "keterangan": "beli sayur sama telur di pasar",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 1.1178255999984685,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "fotokopi",
+        "pesan": "fotokopi modul praktikum 7rb cash",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 7000,
+          "akun": "Cash",
+          "kategori": [
+            "Kampus"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Cash",
+            "jumlah": 7000,
+            "kategori": "Kampus",
+            "keterangan": "fotokopi modul praktikum",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 0.7716274999984307,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "kas-himpunan",
+        "pesan": "bayar kas himpunan 10rb pake seabank",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 10000,
+          "akun": "Seabank",
+          "kategori": [
+            "Organisasi & Iuran"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Seabank",
+            "jumlah": 10000,
+            "kategori": "Organisasi & Iuran",
+            "keterangan": "bayar kas himpunan",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 1.4580578999994032,
+          "percobaan": 2
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "obat",
+        "pesan": "beli obat flu 18rb di apotek pake seabank",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 18000,
+          "akun": "Seabank",
+          "kategori": [
+            "Kesehatan"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Seabank",
+            "jumlah": 18000,
+            "kategori": "Kesehatan",
+            "keterangan": "obat flu di apotek",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 1.1373960000018997,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "kado",
+        "pesan": "kado ultah sekar 50rb pake mandiri",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 50000,
+          "akun": "Mandiri",
+          "kategori": [
+            "Hadiah"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Mandiri",
+            "jumlah": 50000,
+            "kategori": "Hadiah",
+            "keterangan": "kado ultah sekar",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 1.0455788999970537,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "kaos",
+        "pesan": "beli kaos 75rb cash",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 75000,
+          "akun": "Cash",
+          "kategori": [
+            "Pakaian"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Cash",
+            "jumlah": 75000,
+            "kategori": "Pakaian",
+            "keterangan": "beli kaos",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 0.5580651000018406,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "bioskop",
+        "pesan": "nonton bioskop 50rb pake jago",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 50000,
+          "akun": "Jago",
+          "kategori": [
+            "Hiburan & Liburan"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Jago",
+            "jumlah": 50000,
+            "kategori": "Hiburan & Liburan",
+            "keterangan": "nonton bioskop",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 0.6432108000008157,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "langganan",
+        "pesan": "bayar langganan claude 362rb pake dana",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 362000,
+          "akun": "Dana",
+          "kategori": [
+            "Langganan"
+          ]
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Dana",
+            "jumlah": 362000,
+            "kategori": "Langganan",
+            "keterangan": "bayar langganan claude",
+            "tipe": "Pengeluaran"
+          },
+          "detik": 0.6121533000005002,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "kategori": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "slang-gocap",
+        "pesan": "gocap buat parkir sama bensin, cash",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 50000,
+          "akun": "Cash",
+          "kategori": [
+            "Kendaraan & Parkir"
+          ]
+        },
+        "keluaran": {
+          "hasil": "error",
+          "detik": 0.22705430000132765,
+          "percobaan": 2
+        },
+        "skor": {
+          "hasil": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "slang-cepek",
+        "pesan": "cepek buat belanja sabun sama tisu di indomaret pake seabank",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pengeluaran",
+          "jumlah": 100000,
+          "akun": "Seabank",
+          "kategori": [
+            "Belanja Harian"
+          ]
+        },
+        "keluaran": {
+          "hasil": "tanya",
+          "teks": "Oke, berapa totalnya?",
+          "detik": 0.44135559999995166,
+          "dicegat": false,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "pinjamkan",
+        "pesan": "pinjemin nelah 20rb lewat dana",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pinjamkan",
+          "jumlah": 20000,
+          "akun": "Dana",
+          "orang": "Nelah"
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Dana",
+            "jumlah": 20000,
+            "keterangan": "pinjemin nelah",
+            "orang": null,
+            "tipe": "Pinjamkan"
+          },
+          "detik": 0.7173788000000059,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "orang": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "dibayar-balik",
+        "pesan": "nelah balikin utang 20rb ke seabank",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Dibayar Balik",
+          "jumlah": 20000,
+          "akun": "Seabank",
+          "orang": "Nelah"
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Seabank",
+            "jumlah": 20000,
+            "keterangan": "balikin utang",
+            "tipe": "Bayar Utang"
+          },
+          "detik": 3.65032169999904,
+          "percobaan": 2
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": false,
+          "jumlah": true,
+          "akun": true,
+          "orang": false,
+          "benar_semua": false
+        }
+      },
+      {
+        "id": "pinjam",
+        "pesan": "pinjem uang ke mas 100rb, ditransfer ke seabank",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Pinjam",
+          "jumlah": 100000,
+          "akun": "Seabank",
+          "orang": "Mas"
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Seabank",
+            "jumlah": 100000,
+            "keterangan": "Ditransfer ke Seabank",
+            "orang": "Mas",
+            "tipe": "Pinjam"
+          },
+          "detik": 0.863699399997131,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "orang": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "bayar-utang",
+        "pesan": "bayar utang ke mas 100rb pake seabank",
+        "harap": {
+          "hasil": "catat",
+          "tipe": "Bayar Utang",
+          "jumlah": 100000,
+          "akun": "Seabank",
+          "orang": "Mas"
+        },
+        "keluaran": {
+          "hasil": "catat",
+          "args": {
+            "akun": "Seabank",
+            "jumlah": 100000,
+            "keterangan": "bayar utang ke mas",
+            "orang": "Mas",
+            "tipe": "Bayar Utang"
+          },
+          "detik": 1.2228780999976152,
+          "percobaan": 2
+        },
+        "skor": {
+          "hasil": true,
+          "tipe": true,
+          "jumlah": true,
+          "akun": true,
+          "orang": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "saldo",
+        "pesan": "saldo aku berapa sekarang?",
+        "harap": {
+          "hasil": "lihat_saldo"
+        },
+        "keluaran": {
+          "hasil": "lihat_saldo",
+          "detik": 9.365127099998062,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "benar_semua": true
+        }
+      },
+      {
+        "id": "ringkasan",
+        "pesan": "ringkasan pengeluaran september 2026 dong",
+        "harap": {
+          "hasil": "ringkasan_bulan"
+        },
+        "keluaran": {
+          "hasil": "ringkasan_bulan",
+          "detik": 57.69985950000046,
+          "percobaan": 1
+        },
+        "skor": {
+          "hasil": true,
+          "benar_semua": true
+        }
+      }
+    ]
+  }
+]

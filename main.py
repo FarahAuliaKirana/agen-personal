@@ -668,6 +668,12 @@ async def proses_mutasi(
         await message.answer("Maaf, aku gagal baca mutasinya. Coba kirim ulang bentar lagi ya.")
         return
 
+    try:  # disimpan sebelum caption mengubah akun, supaya eval tahu apa yang benar-benar terbaca model
+        folder = mutasi.simpan_kasus(gambar, hasil, MUTASI_MODEL, caption)
+    except OSError:
+        logging.exception("Gagal menyimpan data eval")
+        folder = None
+
     if not hasil.ini_mutasi or not hasil.baris:
         await message.answer("Hmm, aku nggak nemu daftar transaksi di sini. Pastikan yang dikirim riwayat transaksi ya.")
         return
@@ -680,7 +686,7 @@ async def proses_mutasi(
         hasil.akun = akun_caption
     if hasil.akun not in referensi["akun"]:
         # nama bank tidak terlihat (misalnya bukti bayar Jago): tanya lewat tombol, tidak perlu kirim ulang
-        await state.update_data(mutasi_tanpa_akun={"hasil": hasil.model_dump(), "sumber": sumber})
+        await state.update_data(mutasi_tanpa_akun={"hasil": hasil.model_dump(), "sumber": sumber, "folder": folder})
         builder = InlineKeyboardBuilder()
         for a in referensi["akun"]:
             builder.button(text=a, callback_data=AkunCB(nama=a))
@@ -690,17 +696,17 @@ async def proses_mutasi(
             reply_markup=builder.as_markup(),
         )
         return
-    await lanjut_mutasi(message, state, pool, hasil, sumber, referensi)
+    await lanjut_mutasi(message, state, pool, hasil, sumber, referensi, folder=folder)
 
 
 async def lanjut_mutasi(
     message: Message, state: FSMContext, pool: asyncpg.Pool, hasil: mutasi.HasilMutasi, sumber: str,
-    referensi: dict, edit: bool = False,
+    referensi: dict, edit: bool = False, folder: str | None = None,
 ) -> None:
     calon = await mutasi.olah_mutasi(pool, hasil, referensi)
     await state.set_state(None)  # buang pertanyaan catatan dari mutasi sebelumnya yang belum dijawab
     await state.update_data(mutasi={
-        "akun": hasil.akun, "saldo_akhir": hasil.saldo_akhir, "sumber": sumber,
+        "akun": hasil.akun, "saldo_akhir": hasil.saldo_akhir, "sumber": sumber, "folder": folder,
         "calon": [c.ke_dict() for c in calon],
     })
     await kirim_ringkasan_mutasi(message, pool, hasil.akun, hasil.saldo_akhir, calon, edit=edit)
@@ -717,7 +723,8 @@ async def pilih_akun_mutasi(callback: CallbackQuery, callback_data: AkunCB, stat
     hasil = mutasi.HasilMutasi.model_validate(simpanan["hasil"])
     hasil.akun = callback_data.nama
     referensi = await keuangan.daftar_referensi(pool)
-    await lanjut_mutasi(callback.message, state, pool, hasil, simpanan["sumber"], referensi, edit=True)
+    await lanjut_mutasi(callback.message, state, pool, hasil, simpanan["sumber"], referensi, edit=True,
+                        folder=simpanan.get("folder"))
 
 
 async def kirim_ringkasan_mutasi(
@@ -839,6 +846,7 @@ async def tombol_mutasi(callback: CallbackQuery, callback_data: MutasiCB, state:
         await state.update_data(mutasi=None)
         try:
             masuk = await mutasi.simpan_mutasi(pool, calon, data["sumber"])
+            mutasi.simpan_jawaban(data.get("folder"), calon)  # hasil koreksimu jadi jawaban benar untuk eval
         except Exception:
             logging.exception("Gagal menyimpan mutasi")
             await callback.answer("Gagal menyimpan, nggak ada yang masuk. Coba lagi ya.", show_alert=True)
