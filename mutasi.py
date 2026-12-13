@@ -217,6 +217,7 @@ class Calon:
     alasan: str = ""
     catatan_ditanya: bool = False
     baris_ke: int = -1  # urutan di bacaan model, untuk mencocokkan jawaban user saat eval
+    kunci: str | None = None  # nama toko yang dirapikan, untuk memori kategori (None untuk transfer ke orang)
 
     def ke_dict(self) -> dict:
         return {**asdict(self), "tanggal": self.tanggal.isoformat()}
@@ -238,10 +239,87 @@ def nama_pemilik(nama: str | None) -> bool:
     return len(kata & kata_user) >= 2
 
 
+# ---------- K-5: memori koreksi kategori ----------
+# kata yang tidak membedakan toko: dibuang sebelum mengambil kunci
+STOP_KUNCI = {"qris", "pembayaran", "bayar", "transfer", "toko", "rumah", "makan", "warung", "pt", "cv", "tbk",
+              "mpm", "the", "dan", "and", "via", "merchant", "tech", "official", "store", "shop"}
+ALIAS_KUNCI = {"idm": "indomaret", "alfa": "alfamart", "alfamidi": "alfamart"}
+JENIS_ORANG = ("kirim_ke_orang", "terima_dari_orang")
+
+
+def kunci_toko(teks: str | None) -> str | None:
+    """'CB52 MPM ALFAMART KEMUNIN' -> 'alfamart', 'QRIS IDM F4WF' -> 'indomaret', 'Access By KAI' -> 'access'.
+    Sengaja kasar (kata pertama yang berarti): cabang berbeda dari toko yang sama ikut teringat.
+    Kalau kasarnya bikin salah (misalnya 'tahu' kadang Jajan kadang Bahan Masak), aturan konsisten
+    di pilih_memori yang mencegah memori dipakai."""
+    if not teks:
+        return None
+    for kata in re.findall(r"[a-z]+", teks.lower()):
+        kata = ALIAS_KUNCI.get(kata, kata)
+        if len(kata) >= 3 and kata not in STOP_KUNCI:
+            return kata
+    return None
+
+
+# toko yang isinya macam-macam: satu kali belanja belum cukup untuk menebak belanja berikutnya
+SERBA_ADA = {"tokopedia", "shopee", "shopeepay", "lazada", "tiktok", "blibli", "bukalapak", "alfagift",
+             "indomaret", "alfamart", "yomart", "grab", "gojek", "gopay", "ovo", "dana", "flip"}
+MIN_SERBA_ADA = 3
+
+
+def bangun_memori(pilihan) -> dict[tuple[str, str], str]:
+    """pilihan: daftar (kunci, arah, kategori) yang dipilih user. Memori dipakai hanya kalau SEMUA pilihan
+    untuk toko itu sama (satu kali beda = tanya lagi), dan untuk toko serba ada minimal MIN_SERBA_ADA kali."""
+    kumpul: dict[tuple[str, str], list[str]] = {}
+    for kunci, arah, kategori in pilihan:
+        kumpul.setdefault((kunci, arah), []).append(kategori)
+    return {
+        key: v[0] for key, v in kumpul.items()
+        if len(set(v)) == 1 and len(v) >= (MIN_SERBA_ADA if key[0] in SERBA_ADA else 1)
+    }
+
+
+async def muat_memori(pool: asyncpg.Pool) -> dict[tuple[str, str], str]:
+    rows = await pool.fetch("select kunci, arah, kategori from memori_kategori where dari_user")
+    return bangun_memori((r["kunci"], r["arah"], r["kategori"]) for r in rows)
+
+
+async def ingat(conn, transaksi_id: int, kunci: str, arah: str, kategori: str, dari_user: bool) -> None:
+    await conn.execute(
+        """insert into memori_kategori (transaksi_id, kunci, arah, kategori, dari_user) values ($1, $2, $3, $4, $5)
+           on conflict (transaksi_id) do update set kategori = excluded.kategori, dari_user = excluded.dari_user,
+                                                    diperbarui = now()""",
+        transaksi_id, kunci, arah, kategori, dari_user)
+
+
+def pakai_memori(calon: list["Calon"], memori: dict[tuple[str, str], str], referensi: dict) -> int:
+    """Isi kategori dari memori. Pilihan user menang atas tebakan model. Mengembalikan jumlah baris yang terisi."""
+    terisi = 0
+    for c in calon:
+        if not c.kunci or c.tipe not in ("Pengeluaran", "Pemasukan") or c.kategori_dari == "aturan":
+            continue
+        k = memori.get((c.kunci, c.arah))
+        sah = referensi["pengeluaran"] if c.arah == "keluar" else referensi["pemasukan"]
+        if k not in sah:
+            continue
+        c.kategori, c.kategori_dari = k, "memori"
+        if c.status == "perlu_info":
+            c.status, c.alasan = "baru", ""
+        terisi += 1
+    return terisi
+
+
 def ke_calon(b: BarisMutasi, akun: str, referensi: dict) -> Calon:
     if b.jenis in ("kirim_ke_orang", "terima_dari_orang") and nama_pemilik(b.nama_lawan):
         # aturan pasti: uang dari/ke nama sendiri = pindah dana antar akun sendiri, bukan ke orang lain
         b = b.model_copy(update={"jenis": "pindah_ke_akun_sendiri" if b.arah == "keluar" else "pindah_dari_akun_sendiri"})
+    kunci = None if b.jenis in JENIS_ORANG else kunci_toko(b.nama_lawan or b.deskripsi)
+    c = _ke_calon(b, akun, referensi)
+    c.kunci = kunci
+    return c
+
+
+def _ke_calon(b: BarisMutasi, akun: str, referensi: dict) -> Calon:
     c = Calon(tanggal=date.fromisoformat(b.tanggal), arah=b.arah, jenis=b.jenis, tipe="", akun=akun,
               jumlah=b.jumlah, orang=b.nama_lawan, keterangan=b.keterangan, ref_bank=b.ref_bank,
               keyakinan=b.keyakinan)
@@ -323,6 +401,7 @@ async def olah_mutasi(pool: asyncpg.Pool, hasil: HasilMutasi, referensi: dict) -
         c = ke_calon(b, hasil.akun, referensi)
         c.baris_ke = i
         calon.append(c)
+    pakai_memori(calon, await muat_memori(pool), referensi)
 
     # Pencocokan satu-satu: tiap transaksi di database hanya boleh menandai SATU baris sebagai dobel.
     # Tanpa ini, transfer Rp8.000 ke teman dan tiket KAI Rp8.000 di hari yang sama dianggap sama.
@@ -367,6 +446,9 @@ async def simpan_mutasi(pool: asyncpg.Pool, calon: list[Calon], sumber: str) -> 
                 sumber, c.ref_bank, c.kategori_dari if c.kategori else None, c.keyakinan,
             )
             masuk += ada is not None
+            if ada and c.kunci and c.kategori and c.tipe in ("Pengeluaran", "Pemasukan"):
+                # pilihanmu diingat untuk import berikutnya; yang lain dicatat supaya koreksi nanti ikut diingat
+                await ingat(conn, ada, c.kunci, c.arah, c.kategori, dari_user=c.kategori_dari == "user")
     return masuk
 
 
@@ -521,7 +603,8 @@ def satu_baris(c: Calon) -> str:
         isi = f"🤝 {c.tipe} {keuangan.rupiah(c.jumlah)} {c.orang or ''}".rstrip()
     else:
         tanda = "+" if c.tipe == "Pemasukan" else "-"
-        isi = f"{tanda}{keuangan.rupiah(c.jumlah)} {c.kategori or '?'}"
+        otak = "🧠" if c.kategori_dari == "memori" else ""
+        isi = f"{tanda}{keuangan.rupiah(c.jumlah)} {otak}{c.kategori or '?'}"
     return f"{c.tanggal:%d/%m} {isi} · {c.keterangan or ''}".rstrip(" ·")
 
 
@@ -548,6 +631,8 @@ def format_calon(akun: str, calon: list[Calon], selisih: int | None) -> str:
         bagian.append(f"⏭ Dilewati, sudah tercatat ({len(dobel)})\n" + "\n".join(baris))
     if lewati:
         bagian.append(f"🚫 Kamu lewati: {len(lewati)}")
+    if dari_memori := sum(c.kategori_dari == "memori" and c.status == "baru" for c in calon):
+        bagian.append(f"🧠 {dari_memori} kategori diisi dari pilihanmu sebelumnya")
     if selisih == 0:
         bagian.append("🧮 Saldo setelah dicatat cocok dengan saldo di layar")
     elif selisih is not None:

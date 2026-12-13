@@ -124,6 +124,58 @@ async def ringkasan_bulan(pool: asyncpg.Pool, bulan: date) -> dict:
     return {"bulan": mulai, **dict(total), "per_kategori": [dict(r) for r in per_kategori]}
 
 
+# ---------- koreksi ----------
+async def cari_transaksi(
+    pool: asyncpg.Pool, kata: str | None = None, tanggal: date | None = None, jumlah: int | None = None,
+    batas: int = 8,
+) -> list[asyncpg.Record]:
+    """Cari transaksi yang sudah tercatat, terbaru dulu. Semua syarat bersifat DAN."""
+    return await pool.fetch(
+        """
+        select id, tanggal, tipe, kategori, akun, ke_akun, jumlah, keterangan, orang
+        from transaksi
+        where ($1::text is null or keterangan ilike '%' || $1 || '%' or orang ilike '%' || $1 || '%'
+               or kategori ilike '%' || $1 || '%')
+          and ($2::date is null or tanggal = $2)
+          and ($3::bigint is null or jumlah = $3)
+        order by tanggal desc, id desc
+        limit $4
+        """,
+        kata, tanggal, jumlah, batas,
+    )
+
+
+def format_cari(rows: list[asyncpg.Record]) -> str:
+    if not rows:
+        return "Tidak ada transaksi yang cocok."
+    baris = []
+    for r in rows:
+        isi = f"{r['akun']} → {r['ke_akun']}" if r["ke_akun"] else (r["kategori"] or r["orang"] or "")
+        baris.append(f"#{r['id']} {r['tanggal']:%d/%m/%Y} {r['tipe']} {rupiah(r['jumlah'])} {isi} · {r['keterangan'] or ''}")
+    return "\n".join(baris)
+
+
+async def ubah_kategori(pool: asyncpg.Pool, transaksi_id: int, kategori: str) -> str:
+    """Koreksi kategori satu transaksi. Kalau transaksinya dari import mutasi, memori kategori ikut belajar."""
+    async with pool.acquire() as conn, conn.transaction():
+        r = await conn.fetchrow("select tipe, kategori from transaksi where id = $1", transaksi_id)
+        if r is None:
+            return f"Transaksi #{transaksi_id} tidak ada."
+        if r["tipe"] not in ("Pemasukan", "Pengeluaran"):
+            return f"Transaksi #{transaksi_id} bertipe {r['tipe']}, tidak punya kategori."
+        if not await conn.fetchval("select 1 from kategori where nama = $1 and tipe = $2", kategori, r["tipe"]):
+            return f"Kategori {kategori} tidak ada untuk {r['tipe']}."
+        await conn.execute("update transaksi set kategori = $2, kategori_dari = 'user' where id = $1",
+                           transaksi_id, kategori)
+        diingat = await conn.execute(
+            "update memori_kategori set kategori = $2, dari_user = true, diperbarui = now() where transaksi_id = $1",
+            transaksi_id, kategori)
+    teks = f"#{transaksi_id}: {r['kategori']} → {kategori}."
+    if diingat.endswith(" 1"):
+        teks += " Diingat untuk import berikutnya."
+    return teks
+
+
 # ---------- format untuk Telegram ----------
 def format_saldo(rows: list[asyncpg.Record]) -> str:
     baris = [f"• {r['nama']}: {rupiah(r['saldo'])}" for r in rows]

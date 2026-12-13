@@ -18,7 +18,7 @@ import logging
 import keuangan 
 
 WIB = timezone(timedelta(hours=7), "WIB")
-TOOL_TULIS = {"tambah_tugas", "selesaikan_tugas", "catat_transaksi"}  # tool yang mengubah data, wajib konfirmasi
+TOOL_TULIS = {"tambah_tugas", "selesaikan_tugas", "catat_transaksi", "ubah_kategori"}  # tool yang mengubah data, wajib konfirmasi
 BATAS_RIWAYAT = 30  # jumlah pesan terakhir yang dikirim ke LLM
 JAM_TENANG_MULAI = 23
 JAM_TENANG_SELESAI = 5
@@ -45,6 +45,8 @@ Pilih akun dan kategori HANYA dari daftar di atas. Kalau akun tidak disebut, tan
 Pindah uang antar akun sendiri (tarik tunai, top up Dana, nabung ke Jago) itu tipe Transfer, tanpa kategori.
 Kalau user tanya saldo, panggil lihat_saldo. Kalau tanya pengeluaran atau ringkasan bulan, panggil ringkasan_bulan.
 Hasil kedua tool itu tampil otomatis ke user, jadi jangan tulis ulang angkanya. Cukup satu kalimat komentar singkat yang membantu, misalnya kategori yang lewat anggaran.
+Kalau user bilang ada transaksi yang salah kategori, cari dulu dengan cari_transaksi (pakai nama toko, tanggal, atau jumlah yang disebut user),
+lalu panggil ubah_kategori dengan id yang cocok. Kalau hasilnya lebih dari satu dan tidak jelas yang mana, tunjukkan pilihannya dan tanya user.
 
 Kalau bukan soal tugas atau keuangan, jawab singkat saja.
 Jangan pakai titik koma dan jangan pakai em dash."""
@@ -228,6 +230,8 @@ def ringkas_aksi(call: dict) -> str:
         except ValueError:
             baris += f"\n📅 {args.get('tanggal')}"
         return baris
+    if call["name"] == "ubah_kategori":
+        return f"✏️ Ubah kategori transaksi #{args.get('transaksi_id')} jadi {args.get('kategori')}"
     return f"{call['name']}: {args}"
 
 
@@ -359,8 +363,30 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver, model_id
         tgl = date.fromisoformat(bulan) if bulan else datetime.now(WIB).date()
         return keuangan.format_ringkasan(await keuangan.ringkasan_bulan(pool, tgl))
 
+    @tool
+    async def cari_transaksi(kata: str | None = None, tanggal: str | None = None, jumlah: int | None = None) -> str:
+        """Cari transaksi yang sudah tercatat, misalnya sebelum mengoreksi kategorinya. Isi minimal satu.
+
+        Args:
+            kata: Potongan nama toko, orang, catatan, atau kategori, misalnya "teras" atau "bensin".
+            tanggal: Format YYYY-MM-DD.
+            jumlah: Nominal rupiah, misalnya 30000.
+        """
+        tgl = date.fromisoformat(tanggal) if tanggal else None
+        return keuangan.format_cari(await keuangan.cari_transaksi(pool, kata or None, tgl, jumlah))
+
+    @tool
+    async def ubah_kategori(transaksi_id: int, kategori: str) -> str:
+        """Ubah kategori satu transaksi yang sudah tercatat. Ambil id dari hasil cari_transaksi.
+
+        Args:
+            transaksi_id: Nomor transaksi, angka setelah tanda #.
+            kategori: Kategori baru, harus dari daftar kategori.
+        """
+        return await keuangan.ubah_kategori(pool, transaksi_id, kategori)
+
     tools = [tambah_tugas, lihat_tugas, tampilkan_daftar_tugas, selesaikan_tugas,
-             catat_transaksi, lihat_saldo, ringkasan_bulan]
+             catat_transaksi, lihat_saldo, ringkasan_bulan, cari_transaksi, ubah_kategori]
     tools_by_name = {t.name: t for t in tools}
 
     if model_ids:  # eval: satu model tertentu, tanpa cadangan
@@ -428,7 +454,19 @@ def buat_asisten(pool: asyncpg.Pool, checkpointer: BaseCheckpointSaver, model_id
             ]
             return Command(goto="panggil_llm", update={"messages": tolak})
 
-        keputusan = interrupt("\n\n".join(ringkas_aksi(c) for c in tulis))
+        ringkasan = []
+        for c in tulis:
+            teks = ringkas_aksi(c)
+            if c["name"] == "ubah_kategori":  # tampilkan transaksinya, user tidak hafal nomor
+                try:
+                    rows = await pool.fetch("select id, tanggal, tipe, kategori, akun, ke_akun, jumlah, keterangan, orang "
+                                            "from transaksi where id = $1", int(c["args"].get("transaksi_id", 0)))
+                except (TypeError, ValueError):
+                    rows = []
+                if rows:
+                    teks += "\n" + keuangan.format_cari(rows)
+            ringkasan.append(teks)
+        keputusan = interrupt("\n\n".join(ringkasan))
         if keputusan == "ya":
             return Command(goto="jalankan_tool")
 

@@ -1,0 +1,30 @@
+[
+  {
+    "model": "tersimpan",
+    "baris_benar": 102,
+    "baris_terbaca": 102,
+    "baris_terlewat": 0,
+    "baris_karangan": 0,
+    "tipe_benar": 69,
+    "tipe_dinilai": 69,
+    "kategori_benar": 27,
+    "kategori_ditanya": 38,
+    "kategori_salah": 0,
+    "akun_terbaca": 0,
+    "kasus": 1
+  },
+  {
+    "model": "tersimpan +memori",
+    "baris_benar": 102,
+    "baris_terbaca": 102,
+    "baris_terlewat": 0,
+    "baris_karangan": 0,
+    "tipe_benar": 69,
+    "tipe_dinilai": 69,
+    "kategori_benar": 33,
+    "kategori_ditanya": 32,
+    "kategori_salah": 0,
+    "akun_terbaca": 0,
+    "kasus": 1
+  }
+]
