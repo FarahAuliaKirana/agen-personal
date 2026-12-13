@@ -3,6 +3,7 @@ from datetime import date
 import asyncpg
 
 TIPE_MASUK = ("Saldo Awal", "Pemasukan", "Dibayar Balik", "Pinjam")  # menambah saldo akun
+TIPE_UTANG = ("Pinjamkan", "Dibayar Balik", "Pinjam", "Bayar Utang")  # wajib ada nama orang
 
 
 def rupiah(n: int) -> str:
@@ -25,6 +26,21 @@ async def daftar_referensi(pool: asyncpg.Pool) -> dict:
         "pengeluaran": [r["nama"] for r in kategori if r["tipe"] == "Pengeluaran"],
         "pemasukan": [r["nama"] for r in kategori if r["tipe"] == "Pemasukan"],
     }
+
+
+async def kategori_populer(pool: asyncpg.Pool, tipe: str, batas: int = 8) -> list[str]:
+    """Kategori yang paling sering dipakai 90 hari terakhir dari transaksi terakhir, untuk tombol pilihan cepat."""
+    rows = await pool.fetch(
+        """
+        select kategori from transaksi
+        where tipe = $1 and kategori is not null
+          and tanggal > (select max(tanggal) from transaksi) - 90
+          and kategori not in ('Tunai Tak Tercatat', 'Penyesuaian Saldo')
+        group by kategori order by count(*) desc limit $2
+        """,
+        tipe, batas,
+    )
+    return [r["kategori"] for r in rows]
 
 
 # ---------- tulis ----------
