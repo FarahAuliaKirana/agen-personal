@@ -94,14 +94,14 @@ async def saldo_per_akun(pool: asyncpg.Pool) -> list[asyncpg.Record]:
 
 
 async def ringkasan_bulan(pool: asyncpg.Pool, bulan: date) -> dict:
-    """Pemasukan, pengeluaran, dan realisasi vs anggaran per kategori untuk satu bulan.
-    UKT tidak dihitung karena uangnya cuma numpang lewat."""
+    """Pemasukan, pengeluaran, dan realisasi vs anggaran per kategori untuk satu bulan. Semua kategori dihitung,
+    sama dengan /analisis, supaya angka di semua fitur selalu sama."""
     mulai = awal_bulan(bulan)
     total = await pool.fetchrow(
         """
         select
-          coalesce(sum(jumlah) filter (where tipe = 'Pemasukan' and kategori <> 'Dana UKT'), 0)::bigint as pemasukan,
-          coalesce(sum(jumlah) filter (where tipe = 'Pengeluaran' and kategori <> 'UKT'), 0)::bigint as pengeluaran
+          coalesce(sum(jumlah) filter (where tipe = 'Pemasukan'), 0)::bigint as pemasukan,
+          coalesce(sum(jumlah) filter (where tipe = 'Pengeluaran'), 0)::bigint as pengeluaran
         from transaksi
         where tanggal >= $1 and tanggal < ($1::date + interval '1 month')
         """,
@@ -115,7 +115,7 @@ async def ringkasan_bulan(pool: asyncpg.Pool, bulan: date) -> dict:
         left join transaksi t
           on t.kategori = k.nama and t.tipe = k.tipe
          and t.tanggal >= $1 and t.tanggal < ($1::date + interval '1 month')
-        where k.tipe = 'Pengeluaran' and k.nama <> 'UKT'
+        where k.tipe = 'Pengeluaran'
         group by k.nama, k.kelompok, k.anggaran_bulanan
         order by realisasi desc
         """,
@@ -183,10 +183,18 @@ def format_saldo(rows: list[asyncpg.Record]) -> str:
     return "💰 Saldo sekarang\n" + "\n".join(baris) + f"\n\nTotal: {rupiah(total)}"
 
 
+BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober",
+         "November", "Desember"]
+
+
+def nama_bulan(d: date) -> str:
+    return f"{BULAN[d.month - 1]} {d.year}"
+
+
 def format_ringkasan(r: dict) -> str:
     selisih = r["pemasukan"] - r["pengeluaran"]
     baris = [
-        f"📊 {r['bulan']:%B %Y}",
+        f"📊 {nama_bulan(r['bulan'])}",
         f"⬇️ Masuk: {rupiah(r['pemasukan'])}",
         f"⬆️ Keluar: {rupiah(r['pengeluaran'])}",
         f"{'✅' if selisih >= 0 else '⚠️'} Selisih: {rupiah(selisih)}",
